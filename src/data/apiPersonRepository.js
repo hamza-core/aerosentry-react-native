@@ -3,10 +3,9 @@ import { network } from './networkLayer';
 
 // DATA - authorized people on the real server.
 //
-// Enrolling uploads the liveness VIDEO (10 to 20 s) to people/enroll-video. The SERVER does the vision work: it looks
-// at about 60 frames, picks the sharpest frame of each head pose (front, left, right, up, down), computes the face
-// embeddings and builds the face profile. If the video does not show the head turning both ways, or the face is too
-// small or unclear, the server says what to fix. Removing a person deletes their pictures and face data for good.
+// Enrolling uses the same two calls as the web and iOS apps: people/check-frame judges each live picture, and
+// people/enroll-captured takes the pictures that were chosen. Removing a person deletes their pictures and face data
+// for good.
 const two = (n) => String(n).padStart(2, '0');
 
 // The app keeps "valid until" as the END of the last day (the next midnight); the server keeps the last day itself.
@@ -39,7 +38,13 @@ export class ApiPersonRepository {
     return (await guard(() => network.get('/people/list', { propertyId: property.id }))).map(toPerson);
   }
 
-  async enroll(person, video, property) {
+  async checkFace(picture, property) {
+    const file = { field: 'image', name: 'frame.jpg', type: 'image/jpeg', uri: picture.uri, blob: picture.blob };
+    const json = await guard(() => network.upload('/people/check-frame', { propertyId: property.id }, {}, [file]));
+    return { ok: json.ok, message: json.message ?? '', box: json.box ?? null, sharpness: json.sharpness ?? 0 };
+  }
+
+  async enroll(person, faces, property) {
     const day = toServerDay(person.validUntil);
     const fields = {
       name: person.name,
@@ -48,8 +53,10 @@ export class ApiPersonRepository {
       ...(person.note ? { note: person.note } : {}),
       ...(day ? { validUntil: day } : {}),
     };
-    const file = { field: 'video', name: 'liveness.mp4', type: 'video/mp4', uri: video.uri, blob: video.blob };
-    return toPerson(await guard(() => network.upload('/people/enroll-video', { propertyId: property.id }, fields, [file])));
+    const files = faces.map((face, i) => ({
+      field: 'frames', name: `frame${String(i + 1).padStart(2, '0')}.jpg`, type: 'image/jpeg', uri: face.uri, blob: face.blob,
+    }));
+    return toPerson(await guard(() => network.upload('/people/enroll-captured', { propertyId: property.id }, fields, files)));
   }
 
   // Edit: send the details only if they changed, and switch access on or off if that changed.

@@ -3,7 +3,7 @@ import { useColorScheme, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { PaperProvider, Text } from 'react-native-paper';
+import { PaperProvider } from 'react-native-paper';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { LocalSettings } from './src/data/localSettings';
@@ -12,10 +12,11 @@ import { TokenStore } from './src/data/tokenStore';
 import { sessionEndedMessage } from './src/domain/errors';
 import { isAdmin } from './src/domain/auth';
 import { SignInScreen } from './src/presentation/auth/SignInScreen';
+import { SplashScreen, WelcomeScreen } from './src/presentation/auth/SplashAndWelcome';
+import { AlarmOverlay } from './src/presentation/incidents/AlarmOverlay';
 import { GuardWaitingScreen, OnboardingScreen } from './src/presentation/onboarding/OnboardingScreens';
 import { Session } from './src/presentation/session';
 import { MainShell } from './src/presentation/shell/MainShell';
-import { AppLogo } from './src/ui/components';
 import { Navigator, useNav } from './src/ui/navigation';
 import { darkTheme, lightTheme } from './src/ui/theme';
 
@@ -31,7 +32,7 @@ function RootGate() {
 
   useEffect(() => {
     Session.refresh = () => setVersion((v) => v + 1);
-    const timer = setTimeout(() => setSplash(false), 1200);
+    const timer = setTimeout(() => setSplash(false), 1500);
     // The server refused our token (expired, or the account was suspended): back to the sign-in screen.
     const stop = network.onSessionExpired(async () => {
       if (!Session.user) return;
@@ -45,15 +46,11 @@ function RootGate() {
     };
   }, [nav]);
 
-  if (splash) {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
-        <AppLogo size={110} />
-        <Text variant="headlineMedium">Aerosentry</Text>
-      </View>
-    );
-  }
+  if (splash) return <SplashScreen />;
   if (!Session.user) return <SignInScreen />;
+  if (Session.welcome) {
+    return <WelcomeScreen kind={Session.welcome} name={Session.user.name} onContinue={() => { Session.welcome = null; Session.refresh(); }} />;
+  }
   if (!Session.property) return isAdmin(Session.user) ? <OnboardingScreen /> : <GuardWaitingScreen />;
   // A different property starts the main screens fresh.
   return <MainShell key={Session.property.id} />;
@@ -91,7 +88,7 @@ export default function App() {
       <PaperProvider theme={theme} settings={{ icon: (props) => <MaterialCommunityIcons {...props} /> }}>
         <StatusBar style={dark ? 'light' : 'dark'} />
         {ready ? (
-          <Navigator>
+          <Navigator overlay={<AlarmOverlay />}>
             <RootGate />
           </Navigator>
         ) : (

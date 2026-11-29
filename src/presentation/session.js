@@ -36,15 +36,18 @@ export const Session = {
   user: null,
   property: null,
   notice: null, // shown on the sign-in screen, for example "Your session ended"
+  welcome: null, // 'loginSuccessful' or 'accountCreated': the success screen shown after signing in
   refresh: () => {}, // set by the root screen
   setAppearance: () => {}, // set by App
 
   async signIn(email, password, role) {
     await this.start(await services.auth.signIn(email, password, role));
+    this.welcome = 'loginSuccessful';
   },
 
   async createAccount(name, email, password, confirmPassword, phone) {
     await this.start(await services.auth.createAccount(name, email, password, confirmPassword, phone));
+    this.welcome = 'accountCreated';
   },
 
   // Look up the property before showing any screen after sign in.
@@ -68,6 +71,7 @@ export const Session = {
     await services.auth.signOut(); // removes the login token
     this.user = null;
     this.property = null;
+    this.welcome = null;
     this.notice = notice;
   },
 };

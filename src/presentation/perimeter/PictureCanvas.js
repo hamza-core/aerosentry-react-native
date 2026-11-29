@@ -8,7 +8,7 @@ import { Icon } from '../../ui/components';
 // A camera picture with lines and draggable points drawn on top (used to annotate a wall and to mark its cells).
 // Everything is in 0..1 fractions of the picture, so it works at any size.
 //   paths   [{ points, closed, color, fill, width, dashed }]
-//   handles [{ id, point, label }]     points the user can drag
+//   handles [{ id, point, label, color }]     points the user can drag
 //   labels  [{ text, point, highlighted }]
 // `onDragging(true/false)` lets the screen stop scrolling while a point is being dragged.
 
@@ -49,14 +49,15 @@ function Handle({ handle, size, color, onDrag, onDragging }) {
   return (
     <View
       {...responder.panHandlers}
-      style={[styles.handle, { left: handle.point.x * size.width - 18, top: handle.point.y * size.height - 18, backgroundColor: color }]}
+      style={[styles.handle, { left: handle.point.x * size.width - 18, top: handle.point.y * size.height - 18, backgroundColor: handle.color ?? color }]}
     >
       <Text pointerEvents="none" style={{ color: '#FFFFFF', fontSize: 10, fontWeight: 'bold' }}>{handle.label}</Text>
     </View>
   );
 }
 
-export function PictureCanvas({ uri, ratio = 16 / 9, paths = [], handles = [], labels = [], onTap, onDrag, onDragging, hint }) {
+// `background` (for example live video) is drawn instead of the still picture at `uri`.
+export function PictureCanvas({ uri, background, ratio = 16 / 9, paths = [], handles = [], labels = [], onTap, onDrag, onDragging, hint }) {
   const theme = useTheme();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const px = (p) => `${p.x * size.width},${p.y * size.height}`;
@@ -67,11 +68,11 @@ export function PictureCanvas({ uri, ratio = 16 / 9, paths = [], handles = [], l
       onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
     >
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {uri ? (
+        {background ?? (uri ? (
           <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="stretch" fadeDuration={0} />
         ) : (
           <View style={styles.center}><Icon name="video-off-outline" size={44} color="#FFFFFF44" /></View>
-        )}
+        ))}
       </View>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <Svg width={size.width} height={size.height}>

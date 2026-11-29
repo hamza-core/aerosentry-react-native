@@ -66,6 +66,22 @@ function makeCamera(form, name) {
   return { ...base, host: match[1], port: match[2] ? Number(match[2]) : 554, streamUrl: text };
 }
 
+// The edit form, filled in with what the camera has now. The password is never filled in.
+export function formFor(camera) {
+  const path = camera.streamUrl.replace(/^[a-z]+:\/\/[^/?#]+/i, '');
+  return {
+    source: camera.source,
+    appName: camera.appName ?? MobileCameraApps[0].title,
+    name: camera.name,
+    ipAddress: camera.source === 'rtsp' ? '' : camera.host,
+    port: String(camera.port),
+    streamPath: camera.source === 'mobileApp' ? path : '/video',
+    rtspUrl: camera.source === 'rtsp' ? camera.streamUrl : '',
+    username: camera.username,
+    password: '',
+  };
+}
+
 export class CameraService {
   constructor(repository) {
     this.repository = repository;
@@ -77,6 +93,19 @@ export class CameraService {
   remove(camera, property) { return this.repository.remove(camera, property); }
   // A still picture to draw the wall annotation on: { uri, width, height }. width and height are its real size.
   snapshot(camera, property) { return this.repository.snapshot(camera, property); }
+
+  // Saves the changes to an existing camera. The kind of camera (phone, ONVIF, RTSP) stays the same. A saved password
+  // is never sent to the app, so ONVIF (which needs one) must have it typed again; the repository checks the others.
+  async update(original, form, property) {
+    const name = form.name.trim();
+    if (!name) throw new AppError('Enter a camera name.');
+    const camera = { ...makeCamera({ ...form, source: original.source }, name), id: original.id };
+    const existing = await this.repository.cameras(property);
+    if (existing.some((c) => c.id !== original.id && c.name.toLowerCase() === name.toLowerCase())) {
+      throw new AppError('A camera with this name already exists. Choose a different name.');
+    }
+    return this.repository.update(camera, property);
+  }
 
   // Checks the form, rejects a duplicate name, and returns a camera ready to be tested.
   async prepare(form, property) {

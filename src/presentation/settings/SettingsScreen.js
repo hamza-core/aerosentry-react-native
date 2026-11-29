@@ -1,14 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { Card, SegmentedButtons, Text, useTheme } from 'react-native-paper';
+import { SegmentedButtons, Text, useTheme } from 'react-native-paper';
 
 import { LocalSettings } from '../../data/localSettings';
 import { isAdmin, UserRoles } from '../../domain/auth';
-import { initials } from '../../domain/person';
-import { confirm, Initials, ListCard, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
+import { AppLogo, confirm, Footnote, ListCard, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
 import { useNav } from '../../ui/navigation';
 import { PeopleScreen } from '../people/PeopleScreens';
-import { Session } from '../session';
+import { services, Session } from '../session';
 import { GuardsScreen } from './GuardsScreen';
 import { NotificationsScreen, StorageScreen } from './PreferenceScreens';
 import { PropertiesScreen } from './PropertiesScreen';
@@ -23,9 +22,33 @@ export function SettingsScreen() {
     LocalSettings.appearance().then(setAppearance);
   }, []);
 
+  // The small numbers on the rows. A row without its number is still usable.
+  const [numbers, setNumbers] = useState({});
+  const load = useCallback(async () => {
+    const property = Session.property;
+    if (!property || !Session.user) return;
+    const set = (key, value) => setNumbers((old) => ({ ...old, [key]: value }));
+    try {
+      const walls = await services.perimeter.walls(property);
+      set('watching', walls.length > 0 && walls.every((w) => w.detectionEnabled));
+    } catch { /* without the number */ }
+    if (!isAdmin(Session.user)) return;
+    try { set('guards', (await services.guards.guards(Session.user)).length); } catch { /* without the number */ }
+    try { set('people', (await services.people.people(property)).length); } catch { /* without the number */ }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
   const user = Session.user;
-  if (!user) return null; // signing out
+  const property = Session.property;
+  if (!user || !property) return null; // signing out
   const admin = isAdmin(user);
+  const open = async (screen) => {
+    await nav.push(screen);
+    await load();
+  };
 
   const signOut = async () => {
     if (!(await confirm({ title: 'Sign out?', message: 'You will need to sign in again.', action: 'Sign Out', destructive: true }))) return;
@@ -36,39 +59,30 @@ export function SettingsScreen() {
 
   return (
     <Screen title="Settings">
-      <Card mode="elevated">
-        <Card.Content style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <Initials text={initials(user.name)} size={52} />
-          <View style={{ flex: 1 }}>
-            <Text variant="titleMedium">{user.name}</Text>
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>{user.email}</Text>
-            {user.phone ? <Text style={{ color: theme.colors.onSurfaceVariant }}>{user.phone}</Text> : null}
-            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{UserRoles[user.role].title}</Text>
-          </View>
-        </Card.Content>
-      </Card>
+      <View style={{ alignItems: 'center', gap: 4 }}>
+        <AppLogo size={110} />
+        <Text variant="titleLarge">Aerosentry</Text>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>Version 1.0 · Autonomous perimeter response</Text>
+      </View>
       <SectionHeader>Property</SectionHeader>
       <ListCard>
-        <Row icon="home-city-outline" title="Properties" value={Session.property?.name ?? ''} onPress={() => nav.push(PropertiesScreen)} />
+        <Row title={property.name} subtitle={property.address || undefined} onPress={admin ? () => open(PropertiesScreen) : undefined} />
+      </ListCard>
+      <SectionHeader>Response</SectionHeader>
+      <ListCard>
+        <Row title="Automatic Response" value={numbers.watching === undefined ? '…' : numbers.watching ? 'Enabled' : 'Not activated'} onPress={() => open(ResponseScreen)} />
+        <Row title="Notifications" onPress={() => open(NotificationsScreen)} />
       </ListCard>
       {admin ? (
         <>
-          <SectionHeader>Team</SectionHeader>
+          <SectionHeader>Administration</SectionHeader>
           <ListCard>
-            <Row icon="shield-account-outline" title="Guard Management" onPress={() => nav.push(GuardsScreen)} />
-            <Row icon="account-check-outline" title="Authorized People" onPress={() => nav.push(PeopleScreen)} />
+            <Row title="Guard Management" value={numbers.guards === undefined ? '' : `${numbers.guards} ${numbers.guards === 1 ? 'guard' : 'guards'}`} onPress={() => open(GuardsScreen)} />
+            <Row title="Authorized People" value={numbers.people === undefined ? '' : String(numbers.people)} onPress={() => open(PeopleScreen)} />
+            <Row title="Storage and Retention" onPress={() => open(StorageScreen)} />
           </ListCard>
         </>
       ) : null}
-      <SectionHeader>Response</SectionHeader>
-      <ListCard>
-        <Row icon="shield-search" title="Automatic Response" onPress={() => nav.push(ResponseScreen)} />
-      </ListCard>
-      <SectionHeader>Preferences</SectionHeader>
-      <ListCard>
-        <Row icon="bell-outline" title="Notifications" onPress={() => nav.push(NotificationsScreen)} />
-        {admin ? <Row icon="harddisk" title="Storage and Retention" onPress={() => nav.push(StorageScreen)} /> : null}
-      </ListCard>
       <SectionHeader>Appearance</SectionHeader>
       <SegmentedButtons
         value={appearance}
@@ -78,9 +92,11 @@ export function SettingsScreen() {
         }}
         buttons={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
       />
+      <Footnote>{"System follows your phone's light or dark setting."}</Footnote>
       <SectionHeader>Account</SectionHeader>
       <ListCard>
-        <Row icon="lock-reset" title="Change Password" value="Not available yet" />
+        <Row title={user.name} subtitle={user.email} value={UserRoles[user.role].title} />
+        <Row title="Change Password" value="Not available yet" />
       </ListCard>
       <SecondaryButton title="Sign Out" icon="logout" destructive onPress={signOut} />
     </Screen>

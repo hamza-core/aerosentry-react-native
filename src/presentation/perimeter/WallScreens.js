@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import { View } from 'react-native';
 import { Button, Dialog, Portal, useTheme } from 'react-native-paper';
 
 import { CameraSources } from '../../domain/camera';
 import { errorText } from '../../domain/errors';
-import { cellIsLinked, meters, rangeText, wallIsAnnotated, wallIsMapped, wallIsMarked, wallLength } from '../../domain/perimeter';
+import { cellIsLinked, meters, rangeText, wallCellsAreLinked, wallIsAnnotated, wallIsMapped, wallIsMarked, wallLength } from '../../domain/perimeter';
 import { confirm, EmptyCard, ErrorText, Field, Footnote, Icon, ListCard, Loading, PrimaryButton, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
 import { useNav } from '../../ui/navigation';
+import { LiveVideo } from '../cameras/LiveVideo';
 import { services, Session } from '../session';
 import { AnnotateWallScreen } from './AnnotateWallScreen';
-import { PictureCanvas } from './PictureCanvas';
-import { cellOverlay } from './overlay';
+import { WallPicture } from './WallPicture';
+import { WallRow } from './WallRow';
 import { CellsScreen } from './CellsScreen';
 import { MappingScreen } from './GridScreens';
 
@@ -20,6 +22,8 @@ export function CreateWallScreen({ cameras, existing, cameraId: preselected }) {
   const [name, setName] = useState(`Wall ${existing.length + 1}`);
   const [cameraId, setCameraId] = useState(preselected ?? cameras[0]?.id ?? null);
   const [error, setError] = useState(null);
+
+  const chosen = cameras.find((c) => c.id === cameraId);
 
   const next = async () => {
     const trimmed = name.trim();
@@ -38,7 +42,10 @@ export function CreateWallScreen({ cameras, existing, cameraId: preselected }) {
   };
 
   return (
-    <Screen title="Create wall">
+    <Screen title="Create Wall">
+      {chosen ? (
+        <View style={{ height: 220, borderRadius: 16, overflow: 'hidden' }}><LiveVideo key={chosen.id} camera={chosen} /></View>
+      ) : null}
       <SectionHeader>Covering camera</SectionHeader>
       {cameras.length === 0 ? (
         <EmptyCard icon="cctv" title="No cameras configured" message="Add a camera first. The wall is marked on its picture." />
@@ -71,7 +78,6 @@ export function WallDetailScreen({ wallId }) {
   const [state, setState] = useState(null); // { wall, grids, cameras }
   const [error, setError] = useState(null);
   const [newName, setNewName] = useState(null); // the rename dialog
-  const [picture, setPicture] = useState(null);
   const [check, setCheck] = useState(null); // the server's answer to "is this wall ready?"
 
   const load = useCallback(async () => {
@@ -85,8 +91,6 @@ export function WallDetailScreen({ wallId }) {
       setState({ wall, grids, cameras });
       setError(null);
       setCheck(null);
-      const camera = cameras.find((c) => c.id === wall.cameraId);
-      if (camera) services.cameras.snapshot(camera, property).then(setPicture).catch(() => setPicture(null));
     } catch (e) {
       setError(errorText(e));
     }
@@ -109,7 +113,8 @@ export function WallDetailScreen({ wallId }) {
     await load();
   };
 
-  const validate = async () => {
+  const checkWall = async () => {
+    setCheck(null);
     setError(null);
     try {
       setCheck(await services.perimeter.validate(wall, Session.property));
@@ -141,33 +146,24 @@ export function WallDetailScreen({ wallId }) {
 
   return (
     <Screen title={wall.name} onRefresh={load}>
-      {picture ? (
-        <>
-          <PictureCanvas uri={picture.uri} ratio={picture.width / picture.height} {...cellOverlay(wall)} />
-          <Footnote>The dashed area is what the intrusion model watches. White outlines are the cells.</Footnote>
-        </>
-      ) : null}
+      <WallPicture wall={wall} camera={camera} chip={camera?.name} />
       <SectionHeader>Configuration</SectionHeader>
       <ListCard>
         <Row title="Wall cells" value={`${wall.cells.length} cells · ${meters(wallLength(wall))} m`} onPress={() => open(CellsScreen, { wallId })} />
         <Row title="Camera" value={camera?.name ?? 'Not assigned'} />
-        <Row title="Cell marking" value={wallIsMarked(wall) ? 'Marked' : 'Not marked'} valueColor={wallIsMarked(wall) ? good : warn} dot onPress={() => open(CellsScreen, { wallId })} />
         <Row
           title="Wall annotation" value={wallIsAnnotated(wall) ? 'Marked' : 'Not marked'} valueColor={wallIsAnnotated(wall) ? good : warn} dot
           onPress={camera ? () => open(AnnotateWallScreen, { camera, wall }) : undefined}
         />
+        <Row title="Cell marking" value={wallIsMarked(wall) ? 'Marked' : 'Not marked'} valueColor={wallIsMarked(wall) ? good : warn} dot onPress={() => open(CellsScreen, { wallId })} />
         <Row title="Laser grid" value={grid?.name ?? 'None'} valueColor={grid ? undefined : warn} onPress={() => open(MappingScreen, { wallId })} />
         <Row
-          title="Camera position on the grid"
-          value={wall.cameraSquare ? `row ${wall.cameraSquare.row}, column ${wall.cameraSquare.column}` : 'Not set'}
-          valueColor={wall.cameraSquare ? undefined : warn}
-          onPress={() => open(MappingScreen, { wallId })}
-        />
-        <Row
-          title="Cell links" value={!wall.laserGridId ? 'No grid' : wallIsMapped(wall) ? 'Linked' : 'Unlinked'}
+          title="Cell links"
+          value={!wall.laserGridId ? 'No grid' : wallIsMapped(wall) ? 'Linked' : wallCellsAreLinked(wall) ? 'No camera position' : 'Unlinked'}
           valueColor={wallIsMapped(wall) ? good : warn} dot onPress={() => open(MappingScreen, { wallId })}
         />
       </ListCard>
+      <Footnote>Every item can be changed at any time. Changes that affect cells or links ask for confirmation first.</Footnote>
       {wall.cells.length > 0 ? (
         <>
           <SectionHeader>Cells</SectionHeader>
@@ -175,8 +171,8 @@ export function WallDetailScreen({ wallId }) {
             {wall.cells.map((cell) => (
               <Row
                 key={cell.id} title={`${cell.label} · ${rangeText(wall, cell)}`}
-                value={cellIsLinked(cell) ? `Linked · ${cell.route.length} squares` : 'Not linked'}
-                valueColor={cellIsLinked(cell) ? good : undefined}
+                subtitle={cellIsLinked(cell) ? `Linked · ${cell.route.length} squares` : 'Not linked'}
+                value={`${meters(cell.lengthMeters)} m`}
               />
             ))}
           </ListCard>
@@ -188,12 +184,12 @@ export function WallDetailScreen({ wallId }) {
           <Row
             icon={check.ready ? 'check-circle-outline' : 'alert-circle-outline'}
             title={check.ready ? 'This wall is ready' : 'Not ready yet'}
-            subtitle={check.ready ? 'Cells, laser grid, camera position and routes are all set.' : check.problems.map((p) => `• ${p}`).join('\n')}
+            subtitle={check.ready ? 'Checked by the server.' : check.problems.map((p) => `• ${p}`).join('\n')}
           />
         </ListCard>
       ) : null}
-      <SecondaryButton title="Check if Ready" icon="clipboard-check-outline" onPress={validate} />
-      <SecondaryButton title="Rename Wall" icon="pencil-outline" onPress={() => setNewName(wall.name)} />
+      <SecondaryButton title="Check if Ready" icon="clipboard-check-outline" onPress={checkWall} />
+      <SecondaryButton title="Edit Wall" icon="pencil-outline" onPress={() => setNewName(wall.name)} />
       <SecondaryButton title="Delete Wall" icon="delete-outline" destructive onPress={remove} />
 
       <Portal>
@@ -206,6 +202,51 @@ export function WallDetailScreen({ wallId }) {
           </Dialog.Actions>
         </Dialog>
       </Portal>
+    </Screen>
+  );
+}
+
+// The walls list, opened from the Overview checklist.
+export function WallsListScreen() {
+  const nav = useNav();
+  const [data, setData] = useState(null); // { walls, cameras }
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const walls = await services.perimeter.walls(Session.property);
+      const cameras = await services.cameras.cameras(Session.property);
+      setData({ walls, cameras });
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const open = async (screen, props) => {
+    await nav.push(screen, props);
+    await load();
+  };
+
+  return (
+    <Screen title="Walls" onRefresh={load}>
+      <SectionHeader>Walls</SectionHeader>
+      <ErrorText message={error} />
+      {!data && !error ? <Loading /> : null}
+      {data && data.walls.length === 0 ? <EmptyCard icon="wall" title="No walls yet" message="Create a wall to start protecting a perimeter." /> : null}
+      {data?.walls.length ? (
+        <ListCard>
+          {data.walls.map((w) => (
+            <WallRow key={w.id} wall={w} cameraName={data.cameras.find((c) => c.id === w.cameraId)?.name} onPress={() => open(WallDetailScreen, { wallId: w.id })} />
+          ))}
+        </ListCard>
+      ) : null}
+      <Footnote>Pick a wall to mark or edit its cells or link it to a laser grid. Or create a new wall.</Footnote>
+      <PrimaryButton title="Create Wall" onPress={() => data && open(CreateWallScreen, { cameras: data.cameras, existing: data.walls })} />
     </Screen>
   );
 }

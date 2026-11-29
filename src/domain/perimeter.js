@@ -4,7 +4,7 @@ import { AppError, toInt, toNumber } from './errors';
 //   point       { x, y }          0 to 1 on the camera picture (0,0 = top left), so it works for any picture size
 //   square      { row, column }   one laser square; row 0 is nearest the wall
 //   cell        { id, label, lengthMeters, corners: point[], route: square[] }
-//   annotation  { top: point[2], bottom: point[2], frameWidth, frameHeight }
+//   annotation  { top: point[2..100], bottom: point[2..100], frameWidth, frameHeight }   see wallDrawing.js
 //   wall        { id, name, cameraId, cells, laserGridId, cameraSquare: square|null, annotation, detectionEnabled }
 //   grid        { id, name, columns, rows, squareSize }
 
@@ -26,13 +26,18 @@ export const copyWall = (w) => ({ ...w, cells: w.cells.map(copyCell) });
 export const cellIsMarked = (c) => c.corners.length === CellCorners.length;
 export const cellIsLinked = (c) => c.route.length > 0;
 
+export const minEdgePoints = 2;
+export const maxEdgePoints = 100;
+export const isValidEdge = (points) => points.length >= minEdgePoints && points.length <= maxEdgePoints;
 export const annotationIsComplete = (a) =>
-  !!a && a.top.length === 2 && a.bottom.length === 2 && a.frameWidth > 0 && a.frameHeight > 0;
+  !!a && isValidEdge(a.top) && isValidEdge(a.bottom) && a.frameWidth > 0 && a.frameHeight > 0;
 
 export const wallLength = (w) => w.cells.reduce((sum, c) => sum + c.lengthMeters, 0);
 export const wallIsAnnotated = (w) => annotationIsComplete(w.annotation);
 export const wallIsMarked = (w) => w.cells.length > 0 && w.cells.every(cellIsMarked);
-export const wallIsMapped = (w) => w.laserGridId != null && w.cells.length > 0 && w.cells.every(cellIsLinked);
+export const wallCellsAreLinked = (w) => w.laserGridId != null && w.cells.length > 0 && w.cells.every(cellIsLinked);
+// The same rule as the web app and the server: all cells linked AND the camera's position set.
+export const wallIsMapped = (w) => wallCellsAreLinked(w) && !!w.cameraSquare;
 
 // 10 -> "10", 3.5 -> "3.5"
 export const meters = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
@@ -51,7 +56,8 @@ export function wallStatusText(w) {
   if (w.cells.length === 0) return 'No cells';
   if (!wallIsMarked(w)) return 'Not marked';
   if (w.laserGridId == null) return 'No grid';
-  return wallIsMapped(w) ? 'Mapped' : 'Unlinked';
+  if (!wallCellsAreLinked(w)) return 'Unlinked';
+  return wallIsMapped(w) ? 'Mapped' : 'No camera position';
 }
 
 export const gridSizeText = (g) => `${g.columns} × ${g.rows} · ${meters(g.squareSize)} m squares`;
@@ -124,7 +130,21 @@ export class PerimeterService {
 
   // ---- laser grids
 
-  async createGrid(name, columns, rows, squareSize, property) {
+  createGrid(name, columns, rows, squareSize, property) {
+    return this.saveGridValues('', name, columns, rows, squareSize, property);
+  }
+
+  // The server refuses a smaller grid that would leave a linked square or a camera position outside it.
+  updateGrid(grid, name, columns, rows, squareSize, property) {
+    return this.saveGridValues(grid.id, name, columns, rows, squareSize, property);
+  }
+
+  // The server refuses to delete a grid that a wall uses.
+  deleteGrid(grid, property) {
+    return this.repository.deleteGrid(grid, property);
+  }
+
+  async saveGridValues(id, name, columns, rows, squareSize, property) {
     name = name.trim();
     if (!name) throw new AppError('Enter a name for the laser grid.');
     const c = toInt(columns);
@@ -134,10 +154,10 @@ export class PerimeterService {
       throw new AppError('Columns and rows must be from 1 to 50, and the square size from 0.1 to 100 metres.');
     }
     const existing = await this.repository.grids(property);
-    if (existing.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+    if (existing.some((g) => g.id !== id && g.name.toLowerCase() === name.toLowerCase())) {
       throw new AppError('A laser grid with this name already exists.');
     }
-    return this.repository.saveGrid({ id: '', name, columns: c, rows: r, squareSize: size }, property);
+    return this.repository.saveGrid({ id, name, columns: c, rows: r, squareSize: size }, property);
   }
 
   async assignGrid(gridId, wall, property) {

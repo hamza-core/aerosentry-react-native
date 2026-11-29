@@ -1,9 +1,10 @@
 import { AppError } from './errors';
+import { FaceCaptureRules } from './faceCapture';
 
 // DOMAIN - authorized people: recognised by face, so they are not treated as intruders.
 // { id, name, phone, category, validUntil: Date|null, note, enrolledAt: Date, isEnabled }
 // validUntil is the END of the last valid day (the next midnight); null = no expiry.
-export const PersonCategories = ['Resident', 'Employee', 'Visitor'];
+export const PersonCategories = ['Resident', 'Visitor', 'Guard', 'Other'];
 
 export const initials = (name) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
@@ -54,11 +55,14 @@ export class PersonService {
   photo(person, angle, property) { return this.repository.photo(person, angle, property); }
   setEnabled(enabled, person, property) { return this.repository.update({ ...person, isEnabled: enabled }, property); }
 
-  // `video` is the recorded liveness video: { uri }. The SERVER picks the sharpest frames and computes the face data.
-  async enroll(form, video, property) {
+  // The server's judgement of one live picture: { ok, message, box, sharpness }
+  checkFace(picture, property) { return this.repository.checkFace(picture, property); }
+
+  // `faces` are the pictures chosen by the face capture: [{ uri }]. The SERVER computes the face data from them.
+  async enroll(form, faces, property) {
     const person = fromForm(form);
-    if (!video?.uri) throw new AppError('Record the liveness video so the face can be verified.');
-    return this.repository.enroll(person, video, property);
+    if (!faces || faces.length < FaceCaptureRules.target) throw new AppError('Capture the face first.');
+    return this.repository.enroll(person, faces, property);
   }
 
   async edit(existing, form, property) {

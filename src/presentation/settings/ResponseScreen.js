@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { Switch, useTheme } from 'react-native-paper';
+import { Switch, Text, useTheme } from 'react-native-paper';
 
 import { LocalSettings } from '../../data/localSettings';
 import { isAdmin } from '../../domain/auth';
 import { errorText } from '../../domain/errors';
 import { defaultThreshold, responseThresholds, setupStatus } from '../../domain/setup';
-import { Chips, ErrorText, Footnote, ListCard, Loading, Row, Screen, SectionHeader } from '../../ui/components';
+import { Chips, confirm, ErrorText, Footnote, ListCard, Loading, PrimaryButton, Row, Screen, SectionHeader } from '../../ui/components';
 import { services, Session } from '../session';
 
 // Automatic response. With no drone yet, switching it ON makes the system start WATCHING every wall: the intrusion
@@ -58,22 +58,32 @@ export function ResponseScreen() {
   };
 
   if (!data) {
-    return <Screen title="Automatic response">{error ? <ErrorText message={error} /> : <Loading />}</Screen>;
+    return <Screen title="Automatic Response">{error ? <ErrorText message={error} /> : <Loading />}</Screen>;
   }
   const admin = isAdmin(Session.user);
   const on = data.status.done.automaticResponse;
-  const watching = data.walls.filter((w) => w.detectionEnabled).length;
+  const missing = data.status.missingForResponse;
+
+  // Turning it on asks first; the switch moves once it is activated.
+  const askToActivate = async () => {
+    const ok = await confirm({
+      title: 'Activate Automatic Response?',
+      message: 'Every wall will be watched. A person climbing a watched wall raises an alert. No drone is connected, so none is sent.',
+      action: 'Activate',
+    });
+    if (ok) await apply(true, threshold);
+  };
 
   return (
-    <Screen title="Automatic response" onRefresh={load}>
+    <Screen title="Automatic Response" onRefresh={load}>
+      <SectionHeader>Policy</SectionHeader>
       <ListCard>
         <Row
-          icon="shield-search"
           title="Automatic response"
-          subtitle={on ? 'Activated: the walls are being watched' : 'Not activated'}
-          right={<View><Switch value={on} disabled={busy || !admin} onValueChange={(value) => apply(value, threshold)} /></View>}
+          right={<View><Switch testID="response-switch" value={on} disabled={busy || !admin} onValueChange={(value) => (value ? askToActivate() : apply(false, threshold))} /></View>}
         />
-        <Row title="Walls being watched" value={`${watching} of ${data.walls.length}`} />
+        <Row title="Drone" value="Not connected" />
+        <Row title="Walls to watch" value={data.walls.length === 1 ? '1 wall' : `${data.walls.length} walls`} />
         <Row
           title="Intrusion model"
           value={model === null ? 'Checking...' : model.available ? `Running · ${model.device}` : 'Not running'}
@@ -82,10 +92,7 @@ export function ResponseScreen() {
         />
       </ListCard>
       {model && !model.available && model.message ? <ErrorText message={model.message} /> : null}
-      {!on && data.status.missingForResponse.length > 0 ? (
-        <Footnote>Still missing: {data.status.missingForResponse.join(', ')}.</Footnote>
-      ) : null}
-      <SectionHeader>Detection confidence</SectionHeader>
+      <SectionHeader>Detection threshold</SectionHeader>
       <Chips
         options={responseThresholds.map((t) => ({ value: t, label: `${t}%` }))}
         value={threshold}
@@ -96,9 +103,10 @@ export function ResponseScreen() {
           LocalSettings.saveResponseThreshold(Session.property.id, percent);
         }}
       />
-      {busy ? <Loading /> : null}
+      <Footnote>Turning this on watches every wall. The camera worker must be running. No drone is sent yet.</Footnote>
+      {!on && missing.length > 0 ? <Text style={{ color: theme.status.warning }}>{`Finish these first: ${missing.join(', ')}.`}</Text> : null}
       <ErrorText message={error} />
-      <Footnote>Activating starts watching every wall of this property. It needs the camera, wall calibration, laser grid and mapping to be finished. The drone is not connected yet, so a detection raises an alert for the guards and does not send a drone. The intrusion model service and the ingest worker must be running.</Footnote>
+      {admin && !on ? <PrimaryButton title="Activate Automatic Response" loading={busy} disabled={missing.length > 0} onPress={askToActivate} /> : null}
     </Screen>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Image, View } from 'react-native';
-import { Card, Searchbar, SegmentedButtons, Text, useTheme } from 'react-native-paper';
+import { Card, Searchbar, Text, useTheme } from 'react-native-paper';
 
 import { alertLive } from '../../data/alertLive';
 import { isAdmin } from '../../domain/auth';
@@ -12,6 +12,7 @@ import { dateTime, offsetText, timeOnly } from '../../ui/format';
 import { useNav } from '../../ui/navigation';
 import { SquareGrid } from '../perimeter/SquareGrid';
 import { services, Session } from '../session';
+import { DetectionPreview } from './DetectionPreview';
 
 export const stageColor = (theme, stage) => ({
   detected: theme.colors.error,
@@ -20,22 +21,20 @@ export const stageColor = (theme, stage) => ({
   escalated: theme.status.warning,
 }[stage]);
 
-const droneMessage = 'Drone control is not available yet: no drone is connected to the server.';
-
 const matches = (i, query) =>
   `${i.id} ${i.wallName} ${i.cellLabel} ${i.cameraName} ${IncidentStages[i.stage].title} ${i.recognized?.name ?? ''}`
     .toLowerCase()
     .includes(query.trim().toLowerCase());
 
-// The Incidents tab: active, history or all, with a search. New alerts arrive by push (the shell reloads).
+// The Incidents tab, in the iOS order: the active ones first, then the history. New alerts arrive by push (the shell
+// reloads the list).
 export function IncidentsScreen({ incidents, loaded, onReload }) {
   const nav = useNav();
   const theme = useTheme();
-  const [tab, setTab] = useState('active');
   const [query, setQuery] = useState('');
-  const active = incidents.filter(isActive);
-  const history = incidents.filter((i) => !isActive(i));
-  const shown = (tab === 'active' ? active : tab === 'history' ? history : incidents).filter((i) => matches(i, query));
+  const shown = incidents.filter((i) => matches(i, query));
+  const active = shown.filter(isActive);
+  const history = shown.filter((i) => !isActive(i));
   const open = async (incident) => {
     await nav.push(IncidentDetailScreen, { incident });
     await onReload();
@@ -43,52 +42,43 @@ export function IncidentsScreen({ incidents, loaded, onReload }) {
 
   return (
     <Screen title="Incidents" back={false} onRefresh={onReload}>
-      <SegmentedButtons
-        value={tab}
-        onValueChange={setTab}
-        buttons={[
-          { value: 'active', label: `Active ${active.length}` },
-          { value: 'history', label: `History ${history.length}` },
-          { value: 'all', label: `All ${incidents.length}` },
-        ]}
-      />
-      {incidents.length > 0 ? <Searchbar placeholder="Search incidents" value={query} onChangeText={setQuery} /> : null}
-      {loaded && shown.length === 0 ? (
-        <EmptyCard
-          icon="shield-check-outline"
-          title={query ? 'No incident matches' : tab === 'active' ? 'No active incidents' : 'Nothing here yet'}
-          message={query ? 'Try another word.' : 'When a person is detected at a watched wall, the alert appears here by itself.'}
-        />
+      {incidents.length > 5 ? <Searchbar placeholder="Search incidents" value={query} onChangeText={setQuery} /> : null}
+      {loaded ? <SectionHeader>Active</SectionHeader> : null}
+      {loaded && active.length === 0 ? (
+        <EmptyCard icon="shield-check-outline" title="No active incidents" message="Incidents will appear here when the system detects activity." />
       ) : null}
-      {shown.filter(isActive).map((i) => (
-        <Card key={i.id} mode="contained" style={{ backgroundColor: theme.colors.errorContainer }} onPress={() => open(i)}>
+      {active.map((i) => (
+        <Card key={i.id} mode="outlined" style={{ borderColor: theme.colors.error, borderWidth: 1.5 }} onPress={() => open(i)} testID={`active-${i.id}`}>
           <Card.Content style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Icon name="alert" size={32} color={theme.colors.onErrorContainer} />
+            <Icon name="alert" size={32} color={theme.colors.error} />
             <View style={{ flex: 1 }}>
-              <Text variant="titleMedium" style={{ color: theme.colors.onErrorContainer }}>{incidentTitle(i)}</Text>
-              <Text style={{ color: theme.colors.onErrorContainer }}>{i.id} · {locationText(i)}</Text>
-              <Text variant="bodySmall" style={{ color: theme.colors.onErrorContainer }}>
+              <Text variant="titleMedium">{incidentTitle(i)}</Text>
+              <Text>{i.id} · {locationText(i)}</Text>
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
                 {i.confidence}% · {i.cameraName} · {timeOnly(i.startedAt)}
                 {i.status === 'Acknowledged' ? ' · acknowledged' : ''}
               </Text>
             </View>
-            <Icon name="chevron-right" color={theme.colors.onErrorContainer} />
+            <Icon name="chevron-right" />
           </Card.Content>
         </Card>
       ))}
-      {shown.some((i) => !isActive(i)) ? (
-        <ListCard>
-          {shown.filter((i) => !isActive(i)).map((i) => (
-            <Row
-              key={i.id}
-              title={`${i.id} · ${locationText(i)}`}
-              subtitle={`${dateTime(i.startedAt)}${i.closedBy ? ` · ${i.closedBy}` : ''}`}
-              value={IncidentStages[i.stage].title}
-              valueColor={stageColor(theme, i.stage)}
-              onPress={() => open(i)}
-            />
-          ))}
-        </ListCard>
+      {history.length > 0 ? (
+        <>
+          <SectionHeader>History</SectionHeader>
+          <ListCard>
+            {history.map((i) => (
+              <Row
+                key={i.id}
+                title={`${i.id} · ${locationText(i)}`}
+                subtitle={`${dateTime(i.startedAt)}${i.closedBy ? ` · ${i.closedBy}` : ''}`}
+                value={IncidentStages[i.stage].title}
+                valueColor={stageColor(theme, i.stage)}
+                onPress={() => open(i)}
+              />
+            ))}
+          </ListCard>
+        </>
       ) : null}
     </Screen>
   );
@@ -155,6 +145,14 @@ export function IncidentDetailScreen({ incident: first }) {
           <Text style={{ color: '#FFFFFF99', textAlign: 'center' }}>{pictureError ?? 'Loading the picture of the alarm...'}</Text>
         </View>
       )}
+      <Footnote>Taken at the moment of the alarm.</Footnote>
+      {isActive(i) ? (
+        <>
+          <SectionHeader>Camera now</SectionHeader>
+          <DetectionPreview propertyId={Session.property.id} wallId={i.wallId} label={i.cameraName} />
+          <Footnote>The live picture needs the camera worker running and this wall being watched.</Footnote>
+        </>
+      ) : null}
       <Text variant="headlineSmall">{incidentTitle(i)}</Text>
       {i.recognized ? (
         <Card mode="contained" style={{ backgroundColor: theme.status.warningContainer }}>
@@ -203,14 +201,7 @@ export function IncidentDetailScreen({ incident: first }) {
           {!admin ? <Footnote>Only an administrator can escalate an incident to the authorities.</Footnote> : null}
         </>
       ) : null}
-      {isActive(i) ? (
-        <>
-          <SectionHeader>Drone</SectionHeader>
-          <SecondaryButton title="Take Manual Control" icon="controller-classic-outline" onPress={() => setError(droneMessage)} />
-          <SecondaryButton title="Emergency Land" icon="arrow-collapse-down" destructive onPress={() => setError(droneMessage)} />
-          <Footnote>No drone is connected to the server yet, so a detection alerts the guards and sends no drone.</Footnote>
-        </>
-      ) : null}
+      {isActive(i) ? <Footnote>No drone is connected, so none is sent. A detection alerts the guards.</Footnote> : null}
     </Screen>
   );
 }

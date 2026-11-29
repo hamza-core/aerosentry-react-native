@@ -59,7 +59,8 @@ async function probePicture(camera, signal, started) {
   throw new Error('no picture');
 }
 
-const notReachable = /failed to connect|unable to resolve|timeout|timed out|unreachable|refused|no route|abort|cancel/i;
+// The wording differs: Android says "failed to connect", iOS says "Could not connect to the server".
+const notReachable = /failed to connect|could not connect|cannot connect|unable to resolve|hostname could not be found|appears to be offline|timeout|timed out|unreachable|refused|no route|abort|cancel/i;
 
 async function probeDevice(camera, signal, started) {
   const answered = () => ({ resolution: 'Device reachable', latencyMs: Date.now() - started });

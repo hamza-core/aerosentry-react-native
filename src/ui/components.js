@@ -1,5 +1,5 @@
 import { Children, createContext, Fragment, useContext, useState } from 'react';
-import { Alert, KeyboardAvoidingView, RefreshControl, ScrollView, View } from 'react-native';
+import { Alert, Image, KeyboardAvoidingView, RefreshControl, ScrollView, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ActivityIndicator, Appbar, Button, Card, Chip, Divider, FAB, Text, TextInput, TouchableRipple, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -62,7 +62,7 @@ export function Screen({ title, back = true, actions, onRefresh, fab, scrollEnab
 export function SectionHeader({ children }) {
   const theme = useTheme();
   return (
-    <Text variant="titleSmall" style={{ color: theme.colors.primary, marginTop: 4, marginLeft: 4 }}>
+    <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant, marginTop: 8, marginLeft: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>
       {children}
     </Text>
   );
@@ -230,11 +230,51 @@ export function Initials({ text, size = 44 }) {
 
 export function AppLogo({ size = 88 }) {
   return (
-    <View style={{ alignSelf: 'center', width: size, height: size, borderRadius: size * 0.3, backgroundColor: '#0F1A33', alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name="shield-half-full" size={size * 0.6} color="#5AC8FA" />
+    <Image
+      source={require('../../assets/logo.png')} accessibilityLabel="Aerosentry"
+      style={{ alignSelf: 'center', width: size, height: size }} resizeMode="contain"
+    />
+  );
+}
+
+// The top of the Overview: the app's mark, the property and one line about its state.
+export function PropertyHeader({ subtitle }) {
+  const theme = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 }}>
+      <AppLogo size={48} />
+      <View style={{ flex: 1 }}>
+        <Text variant="titleLarge">Aerosentry</Text>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{subtitle}</Text>
+      </View>
     </View>
   );
 }
+
+export function NoticeCard({ title, message }) {
+  const theme = useTheme();
+  return (
+    <View style={{ backgroundColor: theme.status.warningContainer, borderRadius: 12, padding: 14, gap: 4 }}>
+      <Text variant="titleSmall">{title}</Text>
+      <Text variant="bodySmall">{message}</Text>
+    </View>
+  );
+}
+
+// A big tick with a title: used when something has just succeeded.
+export function ResultMessage({ title, message }) {
+  const theme = useTheme();
+  return (
+    <View style={{ alignItems: 'center', gap: 10, paddingVertical: 12 }}>
+      <Icon name="check-circle" size={72} color={theme.status.success} />
+      <Text variant="headlineSmall" style={{ textAlign: 'center' }}>{title}</Text>
+      <Text variant="bodyMedium" style={{ textAlign: 'center', color: theme.colors.onSurfaceVariant }}>{message}</Text>
+    </View>
+  );
+}
+
+// A text button in the top bar, like "Settings" or "Add" on iOS.
+export const BarButton = ({ title, onPress }) => <Button onPress={onPress}>{title}</Button>;
 
 // The phone's own Android dialog. Resolves true when the action button is pressed.
 export const confirm = ({ title, message, action, destructive }) =>

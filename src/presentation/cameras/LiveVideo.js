@@ -4,8 +4,11 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { ActivityIndicator, Text, useTheme } from 'react-native-paper';
 import { WebView } from 'react-native-webview';
 
+import { lowDelayAddress, reachable } from '../../data/mediaServerAddress';
+import { network } from '../../data/networkLayer';
 import { usesRtspPath } from '../../domain/camera';
 import { useIsFocused } from '../../ui/navigation';
+import { LowDelayVideo } from './LowDelayVideo';
 
 // How a screen shows a camera's live picture without knowing which kind of stream it is.
 //
@@ -30,7 +33,7 @@ export function LiveVideo({ camera }) {
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.status.video }]} pointerEvents="none">
       {!focused ? null : kind === 'hls' ? (
-        <HlsView url={camera.playbackUrl} />
+        <MediaServerView playbackUrl={camera.playbackUrl} />
       ) : kind === 'mjpeg' ? (
         <MjpegView camera={camera} />
       ) : (
@@ -46,6 +49,15 @@ const Message = ({ text, busy }) => (
     <Text style={{ color: '#FFFFFFB3', textAlign: 'center' }}>{text}</Text>
   </View>
 );
+
+// ---- a camera served by the media server: low delay (WebRTC) first; the HLS player if that cannot work here
+function MediaServerView({ playbackUrl }) {
+  const lowDelay = lowDelayAddress(playbackUrl, network.serverUrl);
+  const [backup, setBackup] = useState(!lowDelay);
+  return backup
+    ? <HlsView url={reachable(playbackUrl, network.serverUrl) ?? playbackUrl} />
+    : <LowDelayVideo url={lowDelay} onUnusable={() => setBackup(true)} />;
+}
 
 // ---- HLS from the media server (expo-video uses Android's own player)
 function HlsView({ url }) {

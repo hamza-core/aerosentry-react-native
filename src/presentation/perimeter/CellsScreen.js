@@ -3,11 +3,13 @@ import { View } from 'react-native';
 import { useTheme } from 'react-native-paper';
 
 import { errorText, toNumber } from '../../domain/errors';
-import { CellCorners, meters, newCell } from '../../domain/perimeter';
-import { EmptyCard, ErrorText, Field, Footnote, Icon, ListCard, Loading, PrimaryButton, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
+import { CellCorners, meters, newCell, rangeText, wallLength } from '../../domain/perimeter';
+import { BarButton, EmptyCard, ErrorText, Field, Footnote, Icon, ListCard, Loading, PrimaryButton, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
 import { useNav } from '../../ui/navigation';
 import { services, Session } from '../session';
+import { AddGridScreen } from './GridScreens';
 import { PictureCanvas } from './PictureCanvas';
+import { WallPicture } from './WallPicture';
 
 // Marking the wall cells: add a cell, tap its four corners on the picture, set its length.
 // Corners are tapped in this order: top left, bottom left, top right, bottom right. Drag a corner to refine it.
@@ -71,8 +73,17 @@ export function CellsScreen({ wallId }) {
     setError(null);
     try {
       const ready = cells.map(({ lengthText, ...cell }) => ({ ...cell, lengthMeters: toNumber(lengthText.replace(',', '.')) ?? 0 }));
-      await services.perimeter.saveCells(ready, wall, Session.property);
-      nav.pop();
+      const saved = await services.perimeter.saveCells(ready, wall, Session.property);
+      setSaving(false);
+      // the summary closes with true to edit the cells again
+      const again = await nav.push(CellsSummaryScreen, { wall: saved });
+      if (again) {
+        setWall(saved);
+        setCells(saved.cells.map((c) => ({ ...c, lengthText: meters(c.lengthMeters) })));
+        setSelectedId(saved.cells[0]?.id ?? null);
+      } else {
+        nav.pop();
+      }
     } catch (e) {
       setError(errorText(e));
       setSaving(false);
@@ -155,6 +166,36 @@ export function CellsScreen({ wallId }) {
       <SecondaryButton title="Add Cell" icon="plus" onPress={addCell} />
       <ErrorText message={error} />
       <PrimaryButton title="Save Cells" loading={saving} disabled={cells.length === 0} onPress={save} />
+    </Screen>
+  );
+}
+
+// What was just saved, and the way on to the laser grid.
+function CellsSummaryScreen({ wall }) {
+  const nav = useNav();
+  const [camera, setCamera] = useState(null);
+
+  useEffect(() => {
+    services.cameras.cameras(Session.property).then((all) => setCamera(all.find((c) => c.id === wall.cameraId) ?? null)).catch(() => {});
+  }, [wall]);
+
+  const addGrid = async () => {
+    const grids = await services.perimeter.grids(Session.property);
+    await nav.push(AddGridScreen, { suggestedName: `Laser Grid ${grids.length + 1}`, assignToWallId: wall.id });
+    nav.pop(false);
+  };
+
+  return (
+    <Screen title="Wall Cells" back={false} actions={<BarButton title="Done" onPress={() => nav.pop(false)} />}>
+      <WallPicture wall={wall} camera={camera} chip="Calibrated boundary" />
+      <SectionHeader>{wall.name}</SectionHeader>
+      <ListCard>
+        <Row title="Camera" value={camera?.name ?? 'Not assigned'} />
+        {wall.cells.map((c) => <Row key={c.id} title={c.label} value={`${rangeText(wall, c)} · ${meters(c.lengthMeters)} m`} />)}
+      </ListCard>
+      <Footnote>{`${wall.cells.length} marked ${wall.cells.length === 1 ? 'cell' : 'cells'} covering ${meters(wallLength(wall))} m.`}</Footnote>
+      <PrimaryButton title="Next: Add Laser Grid" onPress={addGrid} />
+      <SecondaryButton title="Edit Cells" onPress={() => nav.pop(true)} />
     </Screen>
   );
 }

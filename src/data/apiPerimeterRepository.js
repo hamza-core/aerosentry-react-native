@@ -87,12 +87,16 @@ export class ApiPerimeterRepository {
     return (await guard(() => network.get('/laser-grids/list', { propertyId: property.id }))).map(toGrid);
   }
 
+  // A refused grid change (409) carries the server's own words ("used by a wall", "outside the smaller grid").
   async saveGrid(grid, property) {
     const body = { name: grid.name, rows: grid.rows, columns: grid.columns, squareSizeMeters: grid.squareSize };
-    return toGrid(await guard(
-      () => network.send('/laser-grids/create', 'POST', { query: { propertyId: property.id }, body }),
-      { conflict: 'A laser grid with this name already exists.' },
-    ));
+    return toGrid(await guard(() => (grid.id
+      ? network.send('/laser-grids/update', 'PUT', { query: { propertyId: property.id, gridId: grid.id }, body })
+      : network.send('/laser-grids/create', 'POST', { query: { propertyId: property.id }, body }))));
+  }
+
+  async deleteGrid(grid, property) {
+    await guard(() => network.delete('/laser-grids/delete', { propertyId: property.id, gridId: grid.id }));
   }
 
   async validate(wall, property) {

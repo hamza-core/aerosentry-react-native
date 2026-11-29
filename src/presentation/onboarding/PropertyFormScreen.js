@@ -2,12 +2,13 @@ import { useState } from 'react';
 import * as Location from 'expo-location';
 
 import { errorText } from '../../domain/errors';
-import { ErrorText, Field, Footnote, PrimaryButton, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
+import { confirm, ErrorText, Field, Footnote, PrimaryButton, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
 import { useNav } from '../../ui/navigation';
 import { services, Session } from '../session';
 
 // One form for adding AND editing a property. When `editing` is given the form is pre-filled and saves changes.
-export function PropertyFormScreen({ editing, title }) {
+// `canDelete`: the form also offers Delete, and closes with 'deleted'.
+export function PropertyFormScreen({ editing, title, canDelete }) {
   const nav = useNav();
   const [name, setName] = useState(editing?.name ?? '');
   const [address, setAddress] = useState(editing?.address ?? '');
@@ -56,6 +57,17 @@ export function PropertyFormScreen({ editing, title }) {
     }
   };
 
+  const remove = async () => {
+    if (!(await confirm({ title: `Delete ${editing.name}?`, message: 'The property, its cameras, walls and alerts will be removed.', action: 'Delete', destructive: true }))) return;
+    setError(null);
+    try {
+      await services.properties.delete(editing, Session.user);
+      nav.pop('deleted');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   return (
     <Screen title={title ?? (editing ? 'Edit property' : 'Property details')}>
       <SectionHeader>Property</SectionHeader>
@@ -69,6 +81,7 @@ export function PropertyFormScreen({ editing, title }) {
       <Field label="Note (optional)" value={note} onChangeText={setNote} multiline icon="note-text-outline" />
       <ErrorText message={error} />
       <PrimaryButton title={editing ? 'Save Changes' : 'Register and Continue'} loading={busy} onPress={save} />
+      {editing && canDelete ? <SecondaryButton title="Delete Property" icon="delete-outline" destructive onPress={remove} /> : null}
     </Screen>
   );
 }

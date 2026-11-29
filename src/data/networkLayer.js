@@ -108,7 +108,7 @@ class NetworkLayer {
     };
   }
 
-  // POST a form with one or more files (multipart/form-data), for example enrolling a person with a video.
+  // POST a form with one or more files (multipart/form-data), for example enrolling a person with face pictures.
   // A file is { field, name, type, uri }. React Native reads the file at `uri` itself while sending.
   upload(path, query, fields, files) {
     const form = new FormData();
@@ -120,7 +120,7 @@ class NetworkLayer {
     return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest();
       request.open('POST', url);
-      request.timeout = 150000; // the server needs time to look at the video frames
+      request.timeout = 150000; // the server needs time to look at the face pictures
       if (token) request.setRequestHeader('Authorization', `Bearer ${token}`);
       request.onload = () => {
         const { status, responseText } = request;

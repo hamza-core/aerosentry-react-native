@@ -30,7 +30,8 @@ function Entering({ children }) {
   return <Animated.View style={{ flex: 1, opacity: progress, transform: [{ translateY }] }}>{children}</Animated.View>;
 }
 
-export function Navigator({ children }) {
+// `overlay` is drawn above every screen (the new-alert pop-up).
+export function Navigator({ children, overlay }) {
   const theme = useTheme();
   const [stack, setStack] = useState([]);
   const stackRef = useRef(stack);
@@ -88,6 +89,7 @@ export function Navigator({ children }) {
             </View>
           );
         })}
+        {overlay}
       </View>
     </NavContext.Provider>
   );

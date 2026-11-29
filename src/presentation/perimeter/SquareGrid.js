@@ -3,7 +3,7 @@ import { Card, Text, useTheme } from 'react-native-paper';
 
 // The laser grid as tappable squares. Row 0 (nearest the wall) is at the top.
 // `look(square)` says how to draw a square: { selected, taken, text }
-export function SquareGrid({ grid, look, onTap }) {
+export function SquareGrid({ grid, look, onTap, prefix = 'sq' }) {
   const theme = useTheme();
   const rows = Array.from({ length: grid.rows }, (_, row) => row);
   const columns = Array.from({ length: grid.columns }, (_, column) => column);
@@ -18,6 +18,7 @@ export function SquareGrid({ grid, look, onTap }) {
               return (
                 <Pressable
                   key={column}
+                  testID={`${prefix}-${row}-${column}`}
                   onPress={() => onTap({ row, column })}
                   accessibilityLabel={`square ${row},${column}`}
                   style={{

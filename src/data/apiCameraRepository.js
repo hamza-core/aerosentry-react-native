@@ -57,7 +57,23 @@ export class ApiCameraRepository {
   }
 
   async remove(camera, property) {
-    await guard(() => network.delete('/cameras/delete', { propertyId: property.id, cameraId: camera.id }));
+    await guard(
+      () => network.delete('/cameras/delete', { propertyId: property.id, cameraId: camera.id }),
+      { conflict: 'A wall uses this camera. Delete that wall first, then delete the camera.' },
+    );
+  }
+
+  async update(camera, property) {
+    const current = (await guard(() => network.get('/cameras/list', { propertyId: property.id }))).find((c) => c.id === camera.id);
+    if (!current) throw new AppError('This camera no longer exists.');
+    if (current.hasPassword && !camera.password && camera.username) {
+      throw new AppError('This camera has a saved password. Type it again to keep it (the server never sends it back). To remove it, clear the username too.');
+    }
+    const json = await guard(
+      () => network.send('/cameras/update', 'PUT', { query: { propertyId: property.id, cameraId: camera.id }, body: { ...toInput(camera), isActive: current.isActive } }),
+      { conflict: 'A camera with this name already exists. Choose a different name.' },
+    );
+    return toCamera(json);
   }
 
   async save(camera, property) {

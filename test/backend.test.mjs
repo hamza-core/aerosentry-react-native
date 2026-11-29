@@ -1,25 +1,30 @@
 // Drives the app's REAL data layer (repositories + services) against the REAL backend. Skipped unless API_BASE is set:
-//   API_BASE=http://127.0.0.1:5080 FRAMES_DIR=/path/frames VIDEO=/path/turn.mp4 STILL_VIDEO=/path/still.mp4 npm test
+//   API_BASE=http://127.0.0.1:5078 FRAMES_DIR=/path/frames WALL_FILE=/path/wall.json FACES_DIR=/path/faces npm test
 // Walls and alarms also need the ML service and a fake phone camera serving /shot.jpg on port 8091;
 // enrolling people needs the face service.
 import './phone.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { after, test } from 'node:test';
 
 import { alertLive } from '../src/data/alertLive.js';
 import { network } from '../src/data/networkLayer.js';
 import { TokenStore } from '../src/data/tokenStore.js';
 import { setupStatus } from '../src/domain/setup.js';
 import { availableActions } from '../src/domain/incident.js';
-import { wallIsMapped } from '../src/domain/perimeter.js';
+import { wallCellsAreLinked, wallIsMapped } from '../src/domain/perimeter.js';
+import { runFaceCapture } from '../src/presentation/people/faceCaptureRun.js';
 import { initials, isAuthorized } from '../src/domain/person.js';
+import { formFor } from '../src/domain/camera.js';
 import { services } from '../src/presentation/session.js';
 
-const { API_BASE, FRAMES_DIR, VIDEO, STILL_VIDEO } = process.env;
+const { API_BASE, FRAMES_DIR, WALL_FILE, FACES_DIR } = process.env;
 const password = 'Passw0rd!x';
 const stamp = Date.now() % 1000000;
 if (API_BASE) network.serverUrl = API_BASE;
+
+// even when a test fails, close the live connection so the run can end
+after(() => alertLive.stop());
 
 const refuses = (work, pattern) => assert.rejects(work, (e) => {
   assert.match(e.message, pattern);
@@ -65,11 +70,18 @@ test('walls, grids, routes, alerts pushed live, guard rules', { skip: !API_BASE 
 
   // ---- wall rules
   const p = (x, y) => ({ x, y });
-  const annotation = { top: [p(0.1, 0.4), p(0.9, 0.4)], bottom: [p(0.1, 0.6), p(0.9, 0.6)], frameWidth: 478, frameHeight: 850 };
+  // the wall of the test pictures: { top: [[x,y],...], bottom: [...], frameWidth, frameHeight } (several points per edge)
+  const saved = JSON.parse(readFileSync(WALL_FILE));
+  const edge = (list) => list.map((q) => (Array.isArray(q) ? p(q[0], q[1]) : q));
+  const annotation = {
+    top: edge(saved.wallTopPoints ?? saved.top), bottom: edge(saved.wallBottomPoints ?? saved.bottom),
+    frameWidth: saved.frameWidth, frameHeight: saved.frameHeight,
+  };
   await refuses(perimeter.createWall('W', camera.id, null, property), /Mark the wall/);
   await refuses(perimeter.createWall('W', null, annotation, property), /Choose a camera/);
   let wall = await perimeter.createWall('Wall 1', camera.id, annotation, property);
-  assert.equal(wall.annotation.frameWidth, 478);
+  assert.equal(wall.annotation.frameWidth, annotation.frameWidth);
+  assert.deepEqual([wall.annotation.top.length, wall.annotation.bottom.length], [annotation.top.length, annotation.bottom.length]);
   await refuses(perimeter.createWall('wall 1', camera.id, annotation, property), /already exists/);
 
   const cell = (label, x0, x1) => ({ id: label, label, lengthMeters: 10, corners: [p(x0, 0.5), p(x0, 0.9), p(x1, 0.5), p(x1, 0.9)], route: [] });
@@ -84,7 +96,8 @@ test('walls, grids, routes, alerts pushed live, guard rules', { skip: !API_BASE 
   const s = (row, column) => ({ row, column });
   wall = await perimeter.saveRoute([s(0, 0), s(0, 1)], wall.cells[0].id, wall, await perimeter.walls(property), property);
   wall = await perimeter.saveRoute([s(0, 2)], wall.cells[1].id, wall, await perimeter.walls(property), property);
-  assert.equal(wallIsMapped(wall), true);
+  assert.equal(wallCellsAreLinked(wall), true);
+  assert.equal(wallIsMapped(wall), false); // the camera position is still missing
   assert.deepEqual(wall.cells[0].route, [s(0, 0), s(0, 1)]);
   await refuses(perimeter.saveRoute([s(0, 1)], wall.cells[1].id, wall, await perimeter.walls(property), property), /already linked/);
   let check = await perimeter.validate(wall, property);
@@ -102,14 +115,27 @@ test('walls, grids, routes, alerts pushed live, guard rules', { skip: !API_BASE 
   assert.deepEqual(wall.cells[0].route, [s(0, 0), s(0, 1)]); // a renamed cell keeps its route
   wall = await perimeter.rename(wall, 'North wall', property);
   assert.deepEqual(wall.cameraSquare, s(3, 2)); // other edits keep the camera position
+  // ---- editing and deleting a laser grid
+  const spare = await perimeter.createGrid('Spare', '3', '3', '2', property);
+  const bigger = await perimeter.updateGrid(spare, 'Spare B', '40', '4', '2,5', property);
+  assert.deepEqual([bigger.id, bigger.name, bigger.columns, bigger.rows, bigger.squareSize], [spare.id, 'Spare B', 40, 4, 2.5]);
+  await refuses(perimeter.updateGrid(bigger, 'g1', '3', '3', '2', property), /already exists/);
+  await refuses(perimeter.updateGrid(grid, grid.name, '1', '1', '2', property), /outside the smaller grid/);
+  await refuses(perimeter.deleteGrid(grid, property), /used by a wall/);
+  await perimeter.deleteGrid(bigger, property);
+  assert.deepEqual((await perimeter.grids(property)).map((g) => g.name), ['G1']);
   await refuses(cameras.remove(camera, property), /wall/i); // a camera that a wall uses cannot be deleted
+  // ---- editing the camera
+  const edited = await cameras.update(camera, { ...formFor(camera), name: 'Main gate' }, property);
+  assert.deepEqual([edited.id, edited.name, edited.streamUrl], [camera.id, 'Main gate', camera.streamUrl]);
+  await refuses(cameras.update(edited, { ...formFor(edited), port: '0' }, property), /Port/);
   const model = await response.modelStatus();
   assert.equal(model.available, true);
   const status = setupStatus({ cameras: await cameras.cameras(property), walls: await perimeter.walls(property), grids: await perimeter.grids(property) });
   assert.deepEqual(status.missingForResponse, []);
 
   // ---- automatic response = start watching, then a real alarm from the real ML service
-  await response.activate(status, 5, property);
+  await response.activate(status, 50, property);
   assert.equal((await perimeter.walls(property))[0].detectionEnabled, true);
   assert.ok(await waitPush(0, 10), 'the live connection opened');
   const before = pushes;
@@ -177,30 +203,44 @@ test('walls, grids, routes, alerts pushed live, guard rules', { skip: !API_BASE 
   stopListening();
 });
 
-test('enroll with a liveness video, edit, access on/off, remove', { skip: !API_BASE || !VIDEO || !STILL_VIDEO, timeout: 180000 }, async () => {
+test('capture a face, enroll, edit, access on/off, remove', { skip: !API_BASE || !FACES_DIR, timeout: 400000 }, async () => {
   const { auth, properties, people } = services;
   const admin = await auth.createAccount('RN People', `rnp${stamp}@example.test`, password, password);
   const property = await properties.register('Head Office', 'x', '1', '2', admin);
-  // the phone sends the file at `uri`; Node sends the same bytes as a Blob
-  const file = (path) => ({ uri: path, blob: new Blob([readFileSync(path)], { type: 'video/mp4' }) });
+  // test pictures instead of the camera, fed to the same capture loop and the real face service
+  const files = readdirSync(FACES_DIR).filter((f) => f.endsWith('.jpg')).sort().map((f) => `${FACES_DIR}/${f}`);
+  assert.ok(files.length > 0);
+  let next = 0;
+  let judged = 0;
+  const takePicture = () => {
+    const path = files[next++ % files.length];
+    return { uri: path, blob: new Blob([readFileSync(path)], { type: 'image/jpeg' }) };
+  };
+  const faces = await runFaceCapture({
+    takePicture, check: async (picture) => { judged++; return people.checkFace(picture, property); },
+    stopped: () => judged > 200, pauseAfterGood: 0, pauseAfterBad: 0,
+  });
+  assert.equal(faces?.length, 30, `30 pictures chosen (judged ${judged})`);
   const form = { name: 'Alia', phone: '', category: 'Resident', validUntil: '', note: '' };
 
-  await refuses(people.enroll({ ...form, name: '' }, file(VIDEO), property), /Enter the person's name/);
-  await refuses(people.enroll({ ...form, phone: 'abc' }, file(VIDEO), property), /valid phone/);
-  await refuses(people.enroll(form, null, property), /liveness/);
+  await refuses(people.enroll({ ...form, name: '' }, faces, property), /Enter the person's name/);
+  await refuses(people.enroll({ ...form, phone: 'abc' }, faces, property), /valid phone/);
+  await refuses(people.enroll(form, null, property), /Capture the face/);
 
-  const alia = await people.enroll(form, file(VIDEO), property);
+  const alia = await people.enroll(form, faces, property);
   assert.ok(alia.id && isAuthorized(alia) && alia.category === 'Resident' && initials(alia.name) === 'A');
   assert.equal((await people.people(property))[0].name, 'Alia');
-  assert.ok(alia.photoAngles.includes('Front'));
-  for (const angle of alia.photoAngles) {
-    assert.ok((await people.photo(alia, angle, property)).uri.startsWith('data:image/jpeg;base64,/9j/'));
-  }
-  await refuses(people.enroll({ ...form, name: 'Alia again' }, file(VIDEO), property), /already enrolled/);
-  await refuses(people.enroll({ ...form, name: 'Photo' }, file(STILL_VIDEO), property), /turning to both sides/);
+  assert.equal(alia.photoAngles.length, 30); // captured pictures are kept as Frame01 ... Frame30
+  const first = [...alia.photoAngles].sort()[0];
+  assert.equal(first, 'Frame01');
+  assert.ok((await people.photo(alia, first, property)).uri.startsWith('data:image/jpeg;base64,/9j/'));
+  await refuses(people.enroll({ ...form, name: 'Alia again' }, faces, property), /already enrolled/);
 
-  const edited = await people.edit(alia, { name: 'Alia B', phone: '+92 300 1234567', category: 'Employee', validUntil: '31/12/2030', note: 'Gate shift' }, property);
-  assert.deepEqual([edited.name, edited.category, edited.phone, edited.note], ['Alia B', 'Employee', '+92 300 1234567', 'Gate shift']);
+  for (const category of ['Visitor', 'Guard', 'Other']) {
+    assert.equal((await people.edit(alia, { ...form, category }, property)).category, category);
+  }
+  const edited = await people.edit(alia, { name: 'Alia B', phone: '+92 300 1234567', category: 'Other', validUntil: '31/12/2030', note: 'Gate shift' }, property);
+  assert.deepEqual([edited.name, edited.category, edited.phone, edited.note], ['Alia B', 'Other', '+92 300 1234567', 'Gate shift']);
   assert.deepEqual(edited.validUntil, new Date(2031, 0, 1)); // valid through the END of 31/12/2030
   const off = await people.setEnabled(false, edited, property);
   assert.equal(isAuthorized(off), false);

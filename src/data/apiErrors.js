@@ -17,9 +17,12 @@ export async function guard(work, { conflict, overrides = {} } = {}) {
   }
 }
 
-// The server sends UTC times with seven fraction digits ("2026-11-22T21:34:48.1234567Z");
-// keep three, which every JavaScript engine can read.
+// The server sends UTC times with up to seven fraction digits, sometimes WITHOUT the "Z" that says so
+// ("2026-11-28T20:26:06.160891"). Without it JavaScript would read the time as the phone's local time, so it is added.
+// Three fraction digits are kept, which every JavaScript engine can read.
 export function parseTime(text) {
-  const date = new Date(String(text).replace(/(\.\d{3})\d+/, '$1'));
+  const short = String(text).replace(/(\.\d{3})\d+/, '$1');
+  const zoned = /T[\d:.]+$/.test(short) ? `${short}Z` : short;
+  const date = new Date(zoned);
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }

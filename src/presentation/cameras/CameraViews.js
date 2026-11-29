@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Text, useTheme } from 'react-native-paper';
+import { Text } from 'react-native-paper';
 
 import { isAdmin } from '../../domain/auth';
 import { cameraAddress, CameraSources } from '../../domain/camera';
@@ -8,7 +8,8 @@ import { errorText } from '../../domain/errors';
 import { confirm, ErrorText, Footnote, ListCard, Row, Screen, SecondaryButton } from '../../ui/components';
 import { useNav } from '../../ui/navigation';
 import { services, Session } from '../session';
-import { liveKind, LiveVideo } from './LiveVideo';
+import { EditCameraScreen } from './EditCameraScreen';
+import { LiveVideo } from './LiveVideo';
 
 const Tag = ({ text, color, style }) => (
   <View style={[{ position: 'absolute', backgroundColor: color, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }, style]}>
@@ -23,7 +24,6 @@ function LivePicture({ camera, aspect, compact }) {
       <LiveVideo camera={camera} />
       <Tag text="● LIVE" color="#B3261E" style={{ left: 8, top: 8 }} />
       <Tag text={camera.name} color="#000000AA" style={compact ? { left: 8, bottom: 8 } : { left: 10, bottom: 10 }} />
-
     </View>
   );
 }
@@ -38,35 +38,58 @@ export function CameraTile({ camera, aspect = 4 / 3, compact, onClosed }) {
   );
 }
 
-// One camera: its live picture and its details.
-export function CameraLiveScreen({ camera }) {
+// One camera: its live picture and settings. An administrator can edit or delete it.
+export function CameraLiveScreen({ camera: first }) {
   const nav = useNav();
-  const theme = useTheme();
+  const [camera, setCamera] = useState(first);
+  const [usedBy, setUsedBy] = useState(null); // names of the walls on this camera
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
-  // closes with true when the camera was deleted
+  useEffect(() => {
+    services.perimeter.walls(Session.property)
+      .then((walls) => setUsedBy(walls.filter((w) => w.cameraId === first.id).map((w) => w.name)))
+      .catch((e) => setError(errorText(e)));
+  }, [first]);
+
+  const edit = async () => {
+    setError(null);
+    const changed = await nav.push(EditCameraScreen, { camera, usedByWall: !!usedBy?.length });
+    if (changed) setCamera(changed);
+  };
+
   const remove = async () => {
-    const ok = await confirm({ title: `Delete ${camera.name}?`, message: 'The camera is removed. A wall that uses it must be deleted first.', action: 'Delete', destructive: true });
-    if (!ok) return;
+    if (!(await confirm({ title: `Delete ${camera.name}?`, message: 'This cannot be undone.', action: 'Delete', destructive: true }))) return;
+    setBusy(true);
+    setError(null);
     try {
       await services.cameras.remove(camera, Session.property);
       nav.pop(true);
     } catch (e) {
       setError(errorText(e));
+      setBusy(false);
     }
   };
 
   return (
     <Screen title={camera.name}>
-      <LivePicture camera={camera} aspect={4 / 3} />
+      {/* a new address starts the video again */}
+      <LivePicture key={camera.streamUrl} camera={camera} aspect={4 / 3} />
       <ListCard>
         <Row title="Type" value={CameraSources[camera.source]} />
         <Row title="Address" value={cameraAddress(camera)} />
-        <Row title="Stream" value={liveKind(camera) === 'hls' ? 'Media server (HLS)' : 'Direct picture stream'} valueColor={theme.colors.onSurfaceVariant} />
+        {camera.source !== 'onvif' ? <Row title="Stream" value={camera.streamUrl} /> : null}
+        <Row title="Username" value={camera.username || 'None'} />
+        <Row title="Used by" value={usedBy === null ? '…' : usedBy.length ? usedBy.join(', ') : 'No wall'} />
       </ListCard>
-      <Footnote>A phone camera app can serve only one kind of stream at a time. A camera saved with /h264.sdp is shown through the media server (the detection worker uses it too). A camera saved with /video is shown directly, and stops while the media server holds the phone.</Footnote>
       <ErrorText message={error} />
-      {isAdmin(Session.user) ? <SecondaryButton title="Delete Camera" icon="delete-outline" destructive onPress={remove} /> : null}
+      {isAdmin(Session.user) ? (
+        <>
+          <SecondaryButton title="Edit Camera" icon="pencil-outline" disabled={busy} onPress={edit} />
+          <SecondaryButton title="Delete Camera" icon="delete-outline" destructive disabled={busy || usedBy === null || usedBy.length > 0} onPress={remove} />
+          {usedBy?.length ? <Footnote>A wall uses this camera. Delete that wall first, then delete the camera.</Footnote> : null}
+        </>
+      ) : null}
     </Screen>
   );
 }

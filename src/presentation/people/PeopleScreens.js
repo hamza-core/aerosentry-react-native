@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
-import { Searchbar, SegmentedButtons, Switch, Text, useTheme } from 'react-native-paper';
+import { Searchbar, SegmentedButtons, Text, useTheme } from 'react-native-paper';
 
+import { discardPictures } from '../../data/pictureFiles';
 import { errorText } from '../../domain/errors';
 import { initials, isAuthorized, isExpired, PersonCategories } from '../../domain/person';
-import { confirm, EmptyCard, ErrorText, Field, Footnote, Initials, ListCard, PrimaryButton, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
+import { BarButton, confirm, EmptyCard, ErrorText, Field, Footnote, Initials, ListCard, PrimaryButton, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
 import { dateOnly, dateTime, two } from '../../ui/format';
 import { useNav } from '../../ui/navigation';
 import { services, Session } from '../session';
-import { LivenessScreen } from './LivenessScreen';
+import { FaceCaptureScreen } from './FaceCaptureScreen';
 
 // "valid until" is stored as the end of the last day: show the last day itself
 const lastDay = (endOfDay) => new Date(endOfDay.getFullYear(), endOfDay.getMonth(), endOfDay.getDate() - 1);
@@ -87,18 +88,23 @@ function EnrollPersonScreen({ editing }) {
     validUntil: dateText(editing?.validUntil),
     note: editing?.note ?? '',
   });
-  const [video, setVideo] = useState(null); // { uri }
+  const [faces, setFaces] = useState(null); // the chosen face pictures [{ uri }]
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const text = (key) => (value) => setForm((old) => ({ ...old, [key]: value }));
 
-  const record = async () => {
-    const recorded = await nav.push(LivenessScreen);
-    if (recorded) {
-      setVideo(recorded);
+  const capture = async () => {
+    const taken = await nav.push(FaceCaptureScreen, { property: Session.property });
+    if (taken) {
+      discardPictures(faces);
+      setFaces(taken);
       setError(null);
     }
   };
+  // face pictures must not stay on the phone after this screen is left
+  const kept = useRef(null);
+  kept.current = faces;
+  useEffect(() => () => discardPictures(kept.current), []);
 
   const save = async () => {
     setBusy(true);
@@ -106,7 +112,7 @@ function EnrollPersonScreen({ editing }) {
     try {
       const saved = editing
         ? await services.people.edit(editing, form, Session.property)
-        : await services.people.enroll(form, video, Session.property);
+        : await services.people.enroll(form, faces, Session.property);
       nav.pop(saved);
     } catch (e) {
       setError(errorText(e));
@@ -124,19 +130,19 @@ function EnrollPersonScreen({ editing }) {
       <Field label="Note (optional)" value={form.note} onChangeText={text('note')} multiline icon="note-text-outline" />
       {!editing ? (
         <>
-          <SectionHeader>Face verification</SectionHeader>
+          <SectionHeader>Face capture</SectionHeader>
           <ListCard>
-            {video ? (
-              <Row icon="check-circle" title="Liveness video recorded" subtitle="Tap to record it again" onPress={record} />
+            {faces ? (
+              <Row icon="check-circle" title="Face captured" value="Retake" onPress={capture} />
             ) : (
-              <Row icon="video-outline" title="Record liveness video" subtitle="About 16 seconds, front camera" onPress={record} />
+              <Row icon="face-recognition" title="Capture face" onPress={capture} />
             )}
           </ListCard>
-          <Footnote>The phone tells you what to do: look straight, turn your head left, turn right, tilt it up, then down. The server then picks the sharpest picture of each angle and learns the face from them. Use good light, hold the phone at arm's length and keep only one face in view.</Footnote>
+          <Footnote>One person only. Follow the instructions on the screen and move your head slowly. This does not check that a live person is in front of the camera, so enroll only people who are present and agree. The face pictures are deleted when the person is removed.</Footnote>
         </>
       ) : null}
       <ErrorText message={error} />
-      {busy && !editing ? <Footnote>Sending the video and analysing it. This takes a few seconds...</Footnote> : null}
+      {busy && !editing ? <Footnote>Saving the face. This takes a few seconds...</Footnote> : null}
       <PrimaryButton title={editing ? 'Save Changes' : 'Enroll'} loading={busy} onPress={save} />
       {busy ? <View style={{ height: 4, backgroundColor: theme.colors.background }} /> : null}
     </Screen>
@@ -174,54 +180,45 @@ function PersonProfileScreen({ person: first }) {
   };
 
   return (
-    <Screen title={person.name}>
-      <View style={{ alignItems: 'center' }}><Initials text={initials(person.name)} size={88} /></View>
-      <FacePhotos person={first} />
+    <Screen title="Profile" actions={<BarButton title="Edit" onPress={edit} />}>
+      <View style={{ alignItems: 'center', gap: 6 }}>
+        <FacePhoto person={first} />
+        <Text variant="titleLarge">{person.name}</Text>
+        <Text variant="labelMedium" style={{ color: theme.colors.onSurfaceVariant }}>{person.category.toUpperCase()}</Text>
+      </View>
+      <SectionHeader>Access</SectionHeader>
       <ListCard>
         <Row
-          title="Status" value={!person.isEnabled ? 'Access disabled' : isExpired(person) ? 'Expired' : 'Authorized'}
+          title="Status" value={!person.isEnabled ? 'Disabled' : isExpired(person) ? 'Expired' : 'Authorized'}
           valueColor={isAuthorized(person) ? theme.status.success : theme.status.warning} dot
         />
-        <Row title="Category" value={person.category} />
-        {person.phone ? <Row title="Phone" value={person.phone} /> : null}
         <Row title="Valid until" value={person.validUntil ? dateText(person.validUntil) : 'No expiry'} />
         <Row title="Enrolled" value={dateTime(person.enrolledAt)} />
-        {person.note ? <Row title="Note" value={person.note} /> : null}
       </ListCard>
+      <Footnote>Recognised by face on every camera at this property.</Footnote>
+      <SectionHeader>Contact</SectionHeader>
       <ListCard>
-        <Row title="Access allowed" right={<View><Switch value={person.isEnabled} onValueChange={toggle} /></View>} />
+        <Row title="Phone" value={person.phone || '—'} />
+        <Row title="Note" subtitle={person.note || '—'} />
       </ListCard>
       <ErrorText message={error} />
-      <SecondaryButton title="Edit Details" icon="pencil-outline" onPress={edit} />
-      <SecondaryButton title="Remove Person" icon="delete-outline" destructive onPress={remove} />
+      <SecondaryButton title={person.isEnabled ? 'Disable access' : 'Enable access'} onPress={() => toggle(!person.isEnabled)} />
+      <SecondaryButton title="Remove person" icon="delete-outline" destructive onPress={remove} />
     </Screen>
   );
 }
 
-// The pictures the face profile was built from. They are fetched with the login token, never linked.
-function FacePhotos({ person }) {
-  const [photos, setPhotos] = useState([]);
+// The face picture of the profile. It is fetched with the login token, never linked.
+function FacePhoto({ person }) {
+  const [uri, setUri] = useState(null);
 
   useEffect(() => {
     let left = false;
-    Promise.all(person.photoAngles.map((angle) =>
-      services.people.photo(person, angle, Session.property).then((picture) => ({ angle, uri: picture.uri })).catch(() => null)))
-      .then((list) => { if (!left) setPhotos(list.filter(Boolean)); });
+    const angle = person.photoAngles.includes('Front') ? 'Front' : [...person.photoAngles].sort()[0];
+    if (angle) services.people.photo(person, angle, Session.property).then((picture) => { if (!left) setUri(picture.uri); }).catch(() => {});
     return () => { left = true; };
   }, [person]);
 
-  if (photos.length === 0) return null;
-  return (
-    <>
-      <SectionHeader>Face photos</SectionHeader>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        {photos.map((photo) => (
-          <View key={photo.angle} style={{ flex: 1, alignItems: 'center', gap: 4 }}>
-            <Image source={{ uri: photo.uri }} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: 12 }} resizeMode="cover" />
-            <Text variant="labelMedium">{photo.angle}</Text>
-          </View>
-        ))}
-      </View>
-    </>
-  );
+  if (!uri) return <Initials text={initials(person.name)} size={88} />;
+  return <Image source={{ uri }} style={{ width: 120, height: 120, borderRadius: 60 }} resizeMode="cover" accessibilityLabel={`Face of ${person.name}`} />;
 }
