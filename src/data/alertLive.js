@@ -19,6 +19,8 @@ class AlertLive {
   listeners = new Set();
   raisedListeners = new Set();
   stateListeners = new Set();
+  laserListeners = new Set(); // "LaserState": which beams are cut now (the message itself)
+  droneListeners = new Set(); // "DroneStatusChanged": where a drone is now
   state = 'offline'; // 'live' | 'connecting' | 'offline'
 
   // Returns "stop listening".
@@ -31,6 +33,17 @@ class AlertLive {
   onRaised(listener) {
     this.raisedListeners.add(listener);
     return () => this.raisedListeners.delete(listener);
+  }
+
+  // The laser grid and the drones are pushed on the same channel. Both return "stop listening".
+  onLaserState(listener) {
+    this.laserListeners.add(listener);
+    return () => this.laserListeners.delete(listener);
+  }
+
+  onDroneStatus(listener) {
+    this.droneListeners.add(listener);
+    return () => this.droneListeners.delete(listener);
   }
 
   onState(listener) {
@@ -144,6 +157,10 @@ class AlertLive {
               this.raisedListeners.forEach((listener) => listener(message.arguments?.[0] ?? {}));
             }
             this.changed();
+          } else if (message.type === 1 && message.target === 'LaserState') {
+            this.laserListeners.forEach((listener) => listener(message.arguments?.[0]));
+          } else if (message.type === 1 && message.target === 'DroneStatusChanged') {
+            this.droneListeners.forEach((listener) => listener(message.arguments?.[0]));
           } else if (message.type === 7) {
             socket.close(); // run() reconnects; negotiate answers 401 if we were suspended
           }

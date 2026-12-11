@@ -6,6 +6,7 @@ import { BarButton, EmptyCard, Footnote, ListCard, PrimaryButton, Row, Screen, S
 import { useNav } from '../../ui/navigation';
 import { ResponseScreen } from '../settings/ResponseScreen';
 import { AddGridScreen } from './GridScreens';
+import { LaserLiveScreen } from './LaserLiveScreen';
 import { WallRow } from './WallRow';
 import { CreateWallScreen, WallDetailScreen } from './WallScreens';
 
@@ -55,6 +56,11 @@ export function PerimeterScreen({ walls, grids, cameras, loaded, onReload }) {
         </ListCard>
       ) : null}
       <Footnote>A laser grid can serve one or several walls. Tap a grid to edit or delete it.</Footnote>
+      {grids.length > 0 ? (
+        <ListCard>
+          <Row testID="perimeter-laser-live" icon="grid" title="Laser grid · live" onPress={() => nav.push(LaserLiveScreen, { grids })} />
+        </ListCard>
+      ) : null}
       <SectionHeader>Response</SectionHeader>
       <ListCard>
         <Row

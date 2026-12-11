@@ -10,6 +10,7 @@ import { useNav } from '../../ui/navigation';
 import { CameraTile } from '../cameras/CameraViews';
 import { openAddCamera } from '../cameras/openAddCamera';
 import { AddGridScreen, MappingScreen } from '../perimeter/GridScreens';
+import { LaserLiveScreen } from '../perimeter/LaserLiveScreen';
 import { CreateWallScreen, WallDetailScreen, WallsListScreen } from '../perimeter/WallScreens';
 import { Session } from '../session';
 import { ResponseScreen } from '../settings/ResponseScreen';
@@ -99,6 +100,16 @@ export function OverviewTab({ status, loaded, incidents, error, cameras, walls, 
     </>
   ) : null;
 
+  // The live laser grid: which beams are cut now, where someone is and where the drone flies.
+  const laserGrid = grids.length ? (
+    <>
+      <SectionHeader>Laser grid</SectionHeader>
+      <ListCard>
+        <Row testID="open-laser-live" icon="grid" title="Laser grid · live" value={grids.length === 1 ? grids[0].name : `${grids.length} grids`} onPress={() => nav.push(LaserLiveScreen, { grids })} />
+      </ListCard>
+    </>
+  ) : null;
+
   const row = (title, value) => <Row title={title} value={value} valueColor={theme.status.success} dot />;
   const openCount = incidents.filter(isActive).length;
 
@@ -118,6 +129,7 @@ export function OverviewTab({ status, loaded, incidents, error, cameras, walls, 
       {!loaded ? <ActivityIndicator style={{ margin: 30 }} /> : complete ? (
         <>
           {liveCameras}
+          {laserGrid}
           <SectionHeader>Protected walls</SectionHeader>
           <ListCard>
             {walls.map((w) => (
@@ -150,6 +162,7 @@ export function OverviewTab({ status, loaded, incidents, error, cameras, walls, 
             <NoticeCard title="System not configured" message="This property is not fully set up, so Aerosentry cannot monitor it yet. A security administrator needs to finish the camera, wall, laser grid, mapping and automatic-response setup." />
           )}
           {liveCameras}
+          {laserGrid}
         </>
       )}
     </Screen>

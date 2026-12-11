@@ -46,10 +46,8 @@ export function MainShell() {
   // The pop-up lies above every screen. Tapping it leaves whatever is on top and shows that incident.
   useEffect(() => {
     alarm.closed = false;
-    alarmCentre.show(alarm, () => {
-      const incident = alarm.shown;
-      if (!incident) return;
-      alarm.dismiss();
+    alarmCentre.show(alarm, (incident) => {
+      alarm.dismiss(incident.id); // the other pop-ups stay
       nav.popToRoot();
       setTab('incidents');
       nav.push(IncidentDetailScreen, { incident }).then(loadIncidents);

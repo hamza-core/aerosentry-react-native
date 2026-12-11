@@ -14,10 +14,12 @@ export class AlertWatcher {
 }
 
 // The alarm of one signed-in main screen: it is told every new incident list. `sound` has start() and stop().
+// EVERY waiting alert has its own pop-up. Opening or closing one silences the siren and keeps the others; a newer alert
+// starts it again.
 export class IncidentAlarm {
   watcher = new AlertWatcher();
   ringing = []; // ids of new alerts nobody has looked at yet, newest first
-  shown = null;
+  waiting = []; // one pop-up each, newest first
   closed = false;
   listeners = new Set();
 
@@ -25,7 +27,8 @@ export class IncidentAlarm {
     this.sound = sound;
   }
 
-  get more() { return Math.max(0, this.ringing.length - 1); }
+  get shown() { return this.waiting[0] ?? null; } // the newest one
+  get more() { return Math.max(0, this.waiting.length - 1); }
 
   subscribe(listener) {
     this.listeners.add(listener);
@@ -43,16 +46,25 @@ export class IncidentAlarm {
       return i && isActive(i) && i.status !== 'Acknowledged';
     });
     if (this.ringing.join() === before) return;
-    this.shown = this.ringing.length ? byId.get(this.ringing[0]) : null;
-    if (!this.shown) this.sound.stop();
+    this.waiting = this.ringing.map((id) => byId.get(id));
+    if (!this.waiting.length) this.sound.stop();
     else if (fresh.length) this.sound.start();
     this.changed();
   }
 
-  dismiss() {
-    if (!this.ringing.length && !this.shown) return;
+  // Removes ONE pop-up and silences the siren. The others stay. The alert itself is not changed.
+  dismiss(id) {
+    if (!this.ringing.includes(id)) return;
+    this.ringing = this.ringing.filter((other) => other !== id);
+    this.waiting = this.waiting.filter((i) => i.id !== id);
+    this.sound.stop();
+    this.changed();
+  }
+
+  dismissAll() {
+    if (!this.ringing.length) return;
     this.ringing = [];
-    this.shown = null;
+    this.waiting = [];
     this.sound.stop();
     this.changed();
   }
@@ -60,7 +72,7 @@ export class IncidentAlarm {
   // Signed out, or another property: the main screen is gone, so is the alarm.
   close() {
     this.closed = true;
-    this.dismiss();
+    this.dismissAll();
   }
 
   changed() {
