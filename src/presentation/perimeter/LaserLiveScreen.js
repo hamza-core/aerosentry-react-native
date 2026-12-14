@@ -10,9 +10,9 @@ import { ApiLaserRepository, droneStatusText, laserPositionText } from '../../da
 import { EmptyCard, ErrorText, Footnote, ListCard, Row, Screen, SecondaryButton, SectionHeader } from '../../ui/components';
 import { Session } from '../session';
 
-// The live laser grid (same as the web app's Laser grid page): which beams are cut right now, the cell someone is in,
-// and where each drone is. The server pushes every change, so the picture moves by itself.
-// Admins can test without the lasers: tap a cell to put a person there, tap a beam to cut / restore only that beam.
+// The live laser grid (same as the web app's Laser grid page). The drone has no GPS: it flies THROUGH the grid and cuts a beam
+// each time it crosses one. The backend counts the crossings and works out the drone's cell; the server pushes every change,
+// so the picture moves by itself. It only shows what the real lasers see: nothing here can fake a cut.
 const repo = new ApiLaserRepository();
 
 export function LaserLiveScreen({ grids }) {
@@ -24,7 +24,6 @@ export function LaserLiveScreen({ grids }) {
   const [drones, setDrones] = useState([]);
   const [dronesLoaded, setDronesLoaded] = useState(false);
   const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
   const gridRef = useRef(gridId);
   gridRef.current = gridId;
@@ -66,26 +65,6 @@ export function LaserLiveScreen({ grids }) {
     return () => { stopLaser(); stopDrone(); clearInterval(clock); };
   }, [loadCuts]);
 
-  const simulate = async (cutX, cutY) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      setState(await repo.simulate(property, gridId, cutX, cutY));
-      setError(null);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  // a person in cell (x, y) = X beam x and Y beam y are cut
-  const pickCell = (x, y) => simulate([x], [y]);
-  // cut or restore ONE beam, keeping the others as they are
-  const pickBeam = (axis, n) => {
-    const flip = (list) => (list.includes(n) ? list.filter((v) => v !== n) : [...list, n]);
-    simulate(axis === 'X' ? flip(state.cutX) : state.cutX, axis === 'Y' ? flip(state.cutY) : state.cutY);
-  };
-
   if (!grids.length) {
     return (
       <Screen title="Laser grid · live">
@@ -102,13 +81,13 @@ export function LaserLiveScreen({ grids }) {
       <ErrorText message={error} />
       {!state ? <ActivityIndicator style={{ margin: 30 }} /> : (
         <Panel state={state} drones={drones.filter((d) => d.laserGridId === state.gridId)} dronesLoaded={dronesLoaded}
-          cuts={cuts} admin={admin} busy={busy} onPickCell={pickCell} onPickBeam={pickBeam} onClear={() => simulate([], [])} />
+          cuts={cuts} admin={admin} />
       )}
     </Screen>
   );
 }
 
-function Panel({ state, drones, dronesLoaded, cuts, admin, busy, onPickCell, onPickBeam, onClear }) {
+function Panel({ state, drones, dronesLoaded, cuts, admin }) {
   const theme = useTheme();
   const danger = theme.colors.error;
   const seen = state.lastSeenUtc ? Math.max(0, Math.round((Date.now() - new Date(state.lastSeenUtc).getTime()) / 1000)) : null;
@@ -125,46 +104,37 @@ function Panel({ state, drones, dronesLoaded, cuts, admin, busy, onPickCell, onP
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: lasersColor }} />
             <Text variant="bodyMedium" style={{ color: lasersColor }}>{lasers}</Text>
           </View>
-          <LaserGridView state={state} drones={drones} onPickCell={admin ? onPickCell : undefined} onPickBeam={admin ? onPickBeam : undefined} />
+          <LaserGridView state={state} drones={drones} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
             <Legend color="rgba(46,125,50,0.25)" text="Drone home (0,0)" />
             <Legend color={BEAM} text="Beam fine" line />
             <Legend color={CUT} text="Beam cut" line />
-            <Legend color={CUT} text="Someone here" />
+            <Legend color={DRONE} text="Drone" />
           </View>
         </View>
       </Card>
-      {admin ? (
-        <>
-          <Footnote>Test without the lasers: tap a cell to put a person there (it cuts the two beams on that cell's far edges), or tap one beam to cut / restore only that beam.</Footnote>
-          <SecondaryButton title={busy ? 'Working…' : 'Clear all beams'} onPress={onClear} disabled={busy} />
-        </>
-      ) : null}
-
-      <SectionHeader>Position</SectionHeader>
+      <SectionHeader>Drone position (counted from the lasers)</SectionHeader>
       <ListCard>
-        <Row testID="laser-position" title="Intruder" value={laserPositionText(state)} valueColor={state.points.length ? danger : undefined} />
-        {state.points.map((p) => (
-          <Row key={`${p.x},${p.y}`} title={`Cell (${p.x},${p.y}) middle`} value={`${meters(p.xMeters)} m, ${meters(p.yMeters)} m`} />
-        ))}
+        <Row testID="laser-position" title="Drone" value={laserPositionText(state)} />
+        <Row title="Middle of that cell" value={`${meters(state.droneXMeters ?? state.squareSizeMeters / 2)} m, ${meters(state.droneYMeters ?? state.squareSizeMeters / 2)} m`} />
+        <Row title="Last move" value={state.lastMove ? state.lastMove : '—'} />
         <Row title="Cut X beams" value={state.cutX.length ? state.cutX.map((v) => `x${v}`).join(', ') : 'none'} />
         <Row title="Cut Y beams" value={state.cutY.length ? state.cutY.map((v) => `y${v}`).join(', ') : 'none'} />
         <Row title="ESP32" value={state.deviceId ? `${state.deviceId} · ${seen === null ? 'never seen' : `seen ${seen}s ago`}` : 'not linked'} />
-        <Row title="Source" value={state.simulated ? 'Simulated' : 'Lasers'} />
         {drones.map((d) => <Row key={d.droneId} title={d.name} value={`${droneStatusText(d)} · beams ${d.countX},${d.countY}`} />)}
       </ListCard>
       {dronesLoaded && drones.length === 0 ? (
         <Footnote>{admin
-          ? 'No drone flies over this grid, so nothing is sent when someone is found. Add one on the web app (Drones page).'
-          : 'No drone flies over this grid. Ask your administrator to add one.'}</Footnote>
+          ? 'No drone is on this grid, so no marker follows the beams. Add one on the web app (Drones page) and choose "Real drone".'
+          : 'No drone is on this grid. Ask your administrator to add one.'}</Footnote>
       ) : null}
 
-      <SectionHeader>Recent cuts</SectionHeader>
-      {cuts.length === 0 ? <EmptyCard icon="grid" title="No cuts yet" message="When someone crosses a beam it is listed here." /> : (
+      <SectionHeader>Recent crossings</SectionHeader>
+      {cuts.length === 0 ? <EmptyCard icon="grid" title="No crossings yet" message="When the drone crosses a beam it is listed here." /> : (
         <ListCard>
           {cuts.slice(0, 15).map((c) => {
             const beams = [...c.cutX.map((v) => `x${v}`), ...c.cutY.map((v) => `y${v}`)].join(' ');
-            return <Row key={c.id} title={c.x === null ? `—  ${beams}` : `Cell (${c.x},${c.y})  ${beams}`} subtitle={`${time(c.atUtc)}${c.simulated ? ' · simulated' : ''}`} />;
+            return <Row key={c.id} title={c.x === null && c.y === null ? `—  ${beams}` : `Cell (${c.x ?? 0},${c.y ?? 0})  ${beams}`} subtitle={time(c.atUtc)} />;
           })}
         </ListCard>
       )}
@@ -192,7 +162,7 @@ const CUT = '#D50000';
 const CROSSED = '#1E88E5';
 const DRONE = '#1565C0';
 
-export function LaserGridView({ state, drones = [], onPickCell, onPickBeam }) {
+export function LaserGridView({ state, drones = [] }) {
   const theme = useTheme();
   const cols = state.columns; // X beams; there are cols + 1 cells across
   const rows = state.rows;
@@ -226,18 +196,9 @@ export function LaserGridView({ state, drones = [], onPickCell, onPickBeam }) {
         <Rect x={homeX + 3} y={homeY + 3} width={CELL - 6} height={CELL - 6} rx={6} fill="rgba(46,125,50,0.25)" />
         <SvgText x={homeX + CELL / 2} y={homeY + 16} fontSize={9} fontWeight="bold" fill="#2E7D32" textAnchor="middle">HOME 0,0</SvgText>
 
-        {/* cells: tap = a person there (not the last row / column: no beam beyond it, the lasers cannot find anyone) */}
-        {[...Array(cols + 1).keys()].map((c) => [...Array(rows + 1).keys()].map((r) => {
-          const x = cellX(c);
-          const y = cellY(r);
-          const allowed = onPickCell && x < cols && y < rows;
-          return (
-            <Rect key={`c${c}-${r}`} x={PAD + c * CELL} y={PAD + r * CELL} width={CELL} height={CELL}
-              fill={allowed ? 'rgba(0,0,0,0.001)' : (x >= cols || y >= rows ? 'rgba(0,0,0,0.05)' : 'transparent')}
-              stroke="rgba(127,127,127,0.12)" strokeWidth={1}
-              onPress={allowed ? () => onPickCell(x, y) : undefined} />
-          );
-        }))}
+        {/* the row / column next to the drone's corner: before the first beam, so the lasers cannot find a person there (shaded) */}
+        <Rect x={PAD + (flipX ? cols * CELL : 0)} y={PAD} width={CELL} height={groundH} fill="rgba(0,0,0,0.05)" />
+        <Rect x={PAD} y={PAD + (flipY ? rows * CELL : 0)} width={groundW} height={CELL} fill="rgba(0,0,0,0.05)" />
 
         {/* X beams: top edge down */}
         {xs.map((i) => {
@@ -246,7 +207,6 @@ export function LaserGridView({ state, drones = [], onPickCell, onPickBeam }) {
           return (
             <G key={`bx${i}`}>
               <Line x1={bx(i)} y1={PAD - 10} x2={bx(i)} y2={PAD + groundH + 10} stroke={color} strokeWidth={cutX.has(n) ? 3.5 : 2} />
-              {onPickBeam ? <Line x1={bx(i)} y1={PAD - 30} x2={bx(i)} y2={PAD + groundH + 22} stroke="rgba(0,0,0,0.001)" strokeWidth={18} onPress={() => onPickBeam('X', n)} /> : null}
               <Rect x={bx(i) - 6} y={PAD - 22} width={12} height={12} rx={2} fill="#424242" />
               <Circle cx={bx(i)} cy={PAD + groundH + 16} r={6} fill={cutX.has(n) ? CUT : '#9E9E9E'} />
               <SvgText x={bx(i)} y={PAD - 28} fontSize={11} fontWeight="bold" fill={label} textAnchor="middle">{`x${n}`}</SvgText>
@@ -261,7 +221,6 @@ export function LaserGridView({ state, drones = [], onPickCell, onPickBeam }) {
           return (
             <G key={`by${j}`}>
               <Line x1={PAD - 10} y1={by(j)} x2={PAD + groundW + 10} y2={by(j)} stroke={color} strokeWidth={cutY.has(n) ? 3.5 : 2} />
-              {onPickBeam ? <Line x1={PAD - 40} y1={by(j)} x2={PAD + groundW + 22} y2={by(j)} stroke="rgba(0,0,0,0.001)" strokeWidth={18} onPress={() => onPickBeam('Y', n)} /> : null}
               <Rect x={PAD - 22} y={by(j) - 6} width={12} height={12} rx={2} fill="#424242" />
               <Circle cx={PAD + groundW + 16} cy={by(j)} r={6} fill={cutY.has(n) ? CUT : '#9E9E9E'} />
               <SvgText x={PAD - 30} y={by(j) + 4} fontSize={11} fontWeight="bold" fill={label} textAnchor="end">{`y${n}`}</SvgText>
@@ -271,19 +230,6 @@ export function LaserGridView({ state, drones = [], onPickCell, onPickBeam }) {
 
         {/* beam crossings: small dots */}
         {xs.map((i) => ys.map((j) => <Circle key={`p${i}-${j}`} cx={bx(i)} cy={by(j)} r={3} fill={BEAM} opacity={0.7} />))}
-
-        {/* someone found: a red dot in the middle of their cell */}
-        {state.points.map((p) => {
-          const px = PAD + (cellX(p.x) + 0.5) * CELL;
-          const py = PAD + (cellY(p.y) + 0.5) * CELL;
-          return (
-            <G key={`hit${p.x}-${p.y}`}>
-              <Circle cx={px} cy={py} r={17} fill={CUT} opacity={0.2} />
-              <Circle cx={px} cy={py} r={10} fill={CUT} />
-              <SvgText x={px} y={py - 20} fontSize={11} fontWeight="bold" fill={CUT} textAnchor="middle">{`(${p.x},${p.y})`}</SvgText>
-            </G>
-          );
-        })}
 
         {/* drones: in the middle of their cell (x, y in cells; whole numbers = the middle of a cell) */}
         {drones.map((d) => {
